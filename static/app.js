@@ -372,24 +372,69 @@ function esc(str) {
 }
 
 /* ── YouTube IFrame API ── */
-window.onYouTubeIframeAPIReady = function () {};
+// The YouTube IFrame API loads from youtube.com, which may be blocked or slow.
+// Wait for it with a timeout instead of assuming the global YT exists.
+const ytApiReady = new Promise(resolve => {
+  if (window.YT && window.YT.Player) { resolve(true); return; }
+  const prev = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = function () {
+    if (typeof prev === 'function') prev();
+    resolve(true);
+  };
+});
+const YT_API_TIMEOUT_MS = 10000;
 
-function initYouTubePlayer(videoId) {
-  if (player) { player.destroy(); player = null; }
-  document.getElementById('player').style.display = '';
+function waitForYouTubeApi() {
+  if (window.YT && window.YT.Player) return Promise.resolve(true);
+  return Promise.race([
+    ytApiReady,
+    new Promise(resolve => setTimeout(() => resolve(false), YT_API_TIMEOUT_MS)),
+  ]);
+}
+
+function showPlayerNotice(msg) {
+  const el = document.getElementById('player');
+  if (!el) return;
+  el.innerHTML = `<div class="player-notice"><div class="player-notice-icon">⚠️</div><div>${esc(msg)}</div></div>`;
+}
+
+async function initYouTubePlayer(videoId) {
+  if (player) {
+    try { player.destroy(); } catch {}
+    player = null;
+  }
+  const el = document.getElementById('player');
+  el.style.display = '';
+  el.innerHTML = '';
   document.getElementById('bilibiliPlayer').style.display = 'none';
 
-  player = new YT.Player('player', {
-    videoId,
-    playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
-    events: {
-      onReady() { startSync(); },
-      onStateChange(e) {
-        if (e.data === YT.PlayerState.PLAYING) startSync();
-        else { stopSync(); syncNow(); }
+  const ok = await waitForYouTubeApi();
+  if (currentVideoId !== videoId) return; // user switched videos meanwhile
+  if (!ok) {
+    showPlayerNotice('视频播放器加载失败（可能无法访问 YouTube）。字幕仍可正常阅读和跟读练习。');
+    return;
+  }
+
+  try {
+    player = new YT.Player('player', {
+      videoId,
+      playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
+      events: {
+        onReady() { startSync(); },
+        onStateChange(e) {
+          if (e.data === YT.PlayerState.PLAYING) startSync();
+          else { stopSync(); syncNow(); }
+        },
+        onError() {
+          showPlayerNotice('该视频暂时无法播放。字幕仍可正常阅读和跟读练习。');
+        },
       }
-    }
-  });
+    });
+  } catch (err) {
+    console.error('YouTube player init failed', err);
+    player = null;
+    showPlayerNotice('视频播放器加载失败。字幕仍可正常阅读和跟读练习。');
+  }
 }
 
 function initBilibiliPlayer(bvid) {
@@ -510,13 +555,19 @@ async function loadVideo() {
     // Close any open side panel when video loads
     if (activePanel) closeSidePanel(activePanel);
 
-    vidSec.classList.remove('hidden');
-    if (platform === 'bilibili') {
-      initBilibiliPlayer(data.video_id);
-    } else {
-      initYouTubePlayer(data.video_id);
-    }
+    // Render subtitles first so a player failure never hides them
     renderCards(list);
+
+    vidSec.classList.remove('hidden');
+    try {
+      if (platform === 'bilibili') {
+        initBilibiliPlayer(data.video_id);
+      } else {
+        initYouTubePlayer(data.video_id);
+      }
+    } catch (err) {
+      console.error('Player init failed', err);
+    }
 
   } catch {
     showError('网络错误，请检查连接后重试', list);
