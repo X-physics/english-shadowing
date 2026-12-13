@@ -1909,3 +1909,12 @@ body {
   /* Error */
   .error-msg { background: rgba(255,59,48,.12); border-color: rgba(255,59,48,.4); color: #FF6961; }
 }
+
+/* Shown in the video area when the player can't load */
+.player-notice {
+  height: 100%; min-height: 160px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 24px; text-align: center;
+  color: rgba(255,255,255,.75); font-size: 14px; line-height: 1.6;
+}
+.player-notice-icon { font-size: 28px; }
