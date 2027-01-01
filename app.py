@@ -78,12 +78,14 @@ def build_library_items():
     for item in load_featured_videos():
         video_id = extract_youtube_id(item.get('url', '')) or extract_bilibili_id(item.get('url', ''))
         platform = 'bilibili' if extract_bilibili_id(item.get('url', '')) else 'youtube'
-        cached = bool(video_id and load_cached_transcript(platform, video_id))
+        payload = load_cached_transcript(platform, video_id) if video_id else None
+        sentences = (payload or {}).get('transcript') or []
         items.append({
             **item,
             'platform': platform,
             'video_id': video_id,
-            'cached': cached,
+            'cached': bool(sentences),
+            'sentence_count': len(sentences),
         })
     return items
 

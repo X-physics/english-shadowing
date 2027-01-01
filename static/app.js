@@ -1,3 +1,22 @@
+// Session fallback when private browsing or storage limits prevent persistence.
+const storage = {
+  temporary: new Map(),
+  getItem(key) {
+    if (this.temporary.has(key)) return this.temporary.get(key);
+    try { return localStorage.getItem(key); } catch { return null; }
+  },
+  setItem(key, value) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      this.temporary.delete(key);
+    } catch {
+      if (!this.temporary.size) showToast('当前浏览器无法保存进度，记录仅在本页有效');
+      this.temporary.set(key, value);
+    }
+  }
+};
+
 /* ── Practice Scores (per video, localStorage) ── */
 let practiceScores = {};   // { sentenceIdx: bestScore }
 let currentVideoId = '';
@@ -5,7 +24,7 @@ let currentVideoId = '';
 function scoreKey(videoId) { return `scores_${videoId}`; }
 
 function loadScores(videoId) {
-  try { return JSON.parse(localStorage.getItem(scoreKey(videoId)) || '{}'); }
+  try { return JSON.parse(storage.getItem(scoreKey(videoId)) || '{}'); }
   catch { return {}; }
 }
 
@@ -13,7 +32,7 @@ function saveScore(idx, score) {
   const best = practiceScores[idx];
   if (best === undefined || score > best) {
     practiceScores[idx] = score;
-    localStorage.setItem(scoreKey(currentVideoId), JSON.stringify(practiceScores));
+    storage.setItem(scoreKey(currentVideoId), JSON.stringify(practiceScores));
     updateCardBadge(idx, score);
     updateProgress();
   }
@@ -46,10 +65,10 @@ function updateProgress() {
 let currentVideoMeta = null;
 
 function loadFavs() {
-  try { return JSON.parse(localStorage.getItem('videoFavorites') || '[]'); }
+  try { return JSON.parse(storage.getItem('videoFavorites') || '[]'); }
   catch { return []; }
 }
-function saveFavs(favs) { localStorage.setItem('videoFavorites', JSON.stringify(favs)); }
+function saveFavs(favs) { storage.setItem('videoFavorites', JSON.stringify(favs)); }
 function isFaved(url) { return loadFavs().some(f => f.url === url); }
 
 function syncFavBtn() {
@@ -86,18 +105,9 @@ function isMobileLayout() {
 
 function showHome() {
   closeShadow();
-  // Pause video before leaving player page
-  clearSegmentTimer();
-  stopSync();
-  if (platform === 'youtube' && player && player.pauseVideo) {
-    try { player.pauseVideo(); } catch (_) {}
-  } else if (platform === 'bilibili') {
-    try {
-      document.getElementById('bilibiliPlayer')
-        ?.contentWindow?.postMessage(JSON.stringify({ type: 'pause' }), '*');
-    } catch (_) {}
-  }
-
+  // Invalidate late transcript and player callbacks before returning home.
+  videoSession++;
+  resetPlayer();
   document.getElementById('homePage').classList.remove('hidden');
   document.getElementById('playerPage').classList.add('hidden');
   document.getElementById('app').className = 'app home-mode';
@@ -118,7 +128,8 @@ function showPlayer(pushHistory = false) {
   document.getElementById('app').className = 'app player-mode';
   document.body.style.overflow = isMobileLayout() ? '' : 'hidden';
   if (pushHistory) {
-    history.pushState({ page: 'player' }, '', '#study');
+    history.pushState({ page: 'player', url: document.getElementById('videoUrl').value }, '', '#study');
+    window.scrollTo(0, 0);
   }
   // Sync topbar title if video already loaded
   if (currentVideoMeta?.title) {
@@ -182,22 +193,26 @@ const CAT_CONFIG = {
 /* ── Recent videos (localStorage) ── */
 const RECENT_KEY = 'recentVideos';
 function getRecent() {
-  try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; }
+  try { return JSON.parse(storage.getItem(RECENT_KEY) || '[]'); } catch { return []; }
 }
-function addToRecent(meta) {
-  let r = getRecent().filter(v => v.url !== meta.url);
-  r.unshift({ url: meta.url, title: meta.title, platform: meta.platform,
-              video_id: meta.video_id, cat: 'recent', author: '' });
-  localStorage.setItem(RECENT_KEY, JSON.stringify(r.slice(0, 6)));
+function addToRecent(meta, idx) {
+  const recent = getRecent().filter(v => v.video_id !== meta.video_id);
+  recent.unshift({ ...meta, idx, line: transcript[idx].english, sentence_count: transcript.length });
+  storage.setItem(RECENT_KEY, JSON.stringify(recent.slice(0, 6)));
 }
 function clearRecent() {
-  localStorage.removeItem(RECENT_KEY);
-  document.getElementById('recentSection')?.classList.add('hidden');
+  storage.setItem(RECENT_KEY, null);
+  renderRecentSection();
 }
 
 /* ── Build a featured card ── */
 function makeFeatCard(v) {
   const thumb = ytThumb(v.url);
+  const total = v.sentence_count;
+  const done = total ? Object.keys(loadScores(v.video_id)).filter(i => +i < total).length : 0;
+  const progress = total ? `<div class="feat-progress">${done ? `已练 ${done} / ${total} 句` : `${total} 句`}
+    ${done ? `<progress value="${done}" max="${total}" aria-label="跟读进度"></progress>` : ''}
+  </div>` : '';
   const cfg   = CAT_CONFIG[v.cat] || {};
   const badge = cfg.label
     ? `<span class="feat-cat-badge" style="background:${cfg.color}">${cfg.label}</span>`
@@ -206,14 +221,15 @@ function makeFeatCard(v) {
   const metaPill = v.level
     ? `<span class="feat-level">${esc(v.level)}</span>`
     : '';
-  const cachePill = v.cached
-    ? '<span class="feat-cache ready">已缓存</span>'
+  const cachePill = v.cached === undefined ? '' : v.cached
+    ? '<span class="feat-cache ready">字幕已缓存</span>'
     : '<span class="feat-cache pending">待缓存</span>';
   return `
-    <div class="feat-card" data-url="${esc(v.url)}">
+    <button type="button" class="feat-card" data-url="${esc(v.url)}">
       <div class="feat-thumb-wrap">
-        <img class="feat-thumb" src="${thumb}" alt="${esc(v.title)}" loading="lazy"
-             onerror="this.style.opacity=0" />
+        <span class="thumb-placeholder" aria-hidden="true">▶</span>
+        ${thumb ? `<img class="feat-thumb" src="${esc(thumb)}" alt="" loading="lazy"
+             onerror="this.style.opacity=0" />` : ''}
         <div class="feat-play-overlay">
           <div class="feat-play-icon">▶</div>
           <span>开始练习</span>
@@ -230,8 +246,9 @@ function makeFeatCard(v) {
             <span class="feat-source">${src}</span>
           </div>
         </div>
+        ${progress}
       </div>
-    </div>`;
+    </button>`;
 }
 
 /* ── Home grid state ── */
@@ -257,7 +274,7 @@ function updateLibrarySummary() {
     el.textContent = '内容库加载失败';
     return;
   }
-  el.textContent = `已缓存 ${librarySummary.cached} / ${librarySummary.total}`;
+  el.textContent = `字幕已缓存 ${librarySummary.cached} / ${librarySummary.total}`;
 }
 
 function renderHomeGrid() {
@@ -278,9 +295,18 @@ function renderRecentSection() {
   const sec  = document.getElementById('recentSection');
   const grid = document.getElementById('recentGrid');
   if (!sec || !grid) return;
+  const resume = document.getElementById('resumeBtn');
+  const last = recent[0];
+  resume.classList.toggle('hidden', !last?.line);
+  if (last?.line) {
+    const course = FEATURED_VIDEOS.find(v => v.video_id === last.video_id);
+    document.getElementById('resumeMeta').textContent = `继续练习 · 第 ${last.idx + 1} / ${last.sentence_count} 句`;
+    document.getElementById('resumeTitle').textContent = course?.title || last.title;
+    document.getElementById('resumeLine').textContent = last.line;
+  }
   if (!recent.length) { sec.classList.add('hidden'); return; }
   sec.classList.remove('hidden');
-  grid.innerHTML = recent.map(makeFeatCard).join('');
+  grid.innerHTML = recent.map(v => makeFeatCard({ ...v, ...FEATURED_VIDEOS.find(f => f.video_id === v.video_id), cat: 'recent' })).join('');
 }
 
 function renderFavHomeSection() {
@@ -290,15 +316,15 @@ function renderFavHomeSection() {
   if (!sec || !grid) return;
   if (!favs.length) { sec.classList.add('hidden'); return; }
   sec.classList.remove('hidden');
-  grid.innerHTML = favs.map(v => makeFeatCard({ ...v, cat: 'recent' })).join('');
+  grid.innerHTML = favs.map(v => makeFeatCard(FEATURED_VIDEOS.find(f => f.video_id === v.video_id) || v)).join('');
 }
 
 /* ── Load video from a URL (shared between home & player) ── */
-function loadFromUrl(url) {
+function loadFromUrl(url, resume = false) {
   if (!url) return;
   document.getElementById('videoUrl').value = url;
   showPlayer(true);
-  loadVideo();
+  loadVideo(resume);
 }
 
 function ytThumb(url) {
@@ -436,12 +462,11 @@ async function initYouTubePlayer(videoId) {
           if (player !== e.target) return;
           clearTimeout(playerTimeout);
           setSpeed(Number(document.querySelector('.speed-btn.active').dataset.rate));
-          startSync();
         },
         onStateChange(e) {
           if (player !== e.target) return;
           if (e.data === YT.PlayerState.PLAYING) startSync();
-          else { stopSync(); syncNow(); }
+          else stopSync();
         },
         onError(e) { if (player === e.target) showPlayerNotice(); }
       }
@@ -507,7 +532,7 @@ function highlightCard(idx) {
 }
 
 /* ── Load video ── */
-async function loadVideo() {
+async function loadVideo(resume = false) {
   const url = document.getElementById('videoUrl').value.trim();
   if (!url) return;
 
@@ -537,7 +562,10 @@ async function loadVideo() {
     const data = await res.json();
 
     if (session !== videoSession) return;
-    if (data.error) { showError(data.error, list); return; }
+    if (data.error || !data.transcript?.length) {
+      showError(data.error || '未找到可练习的字幕，请尝试其他视频', list);
+      return;
+    }
 
     transcript    = data.transcript;
     platform      = data.platform || 'youtube';
@@ -572,9 +600,9 @@ async function loadVideo() {
     const topbarTitle = document.getElementById('topbarTitle');
     if (topbarTitle) topbarTitle.textContent = data.title || '语镜';
 
-    // Persist last watched URL + add to recent history
-    saveLastUrl(url);
-    addToRecent(currentVideoMeta);
+    const last = getRecent().find(v => v.video_id === currentVideoId);
+    const idx = transcript[last?.idx] ? last.idx : 0;
+    addToRecent(currentVideoMeta, idx);
 
     // Close any open side panel when video loads
     if (activePanel) closeSidePanel(activePanel);
@@ -583,6 +611,10 @@ async function loadVideo() {
     renderCards(list);
 
     vidSec.classList.remove('hidden');
+    if (resume && idx > 0) {
+      currentIndex = idx;
+      highlightCard(idx);
+    }
     try {
       if (platform === 'bilibili') {
         initBilibiliPlayer(data.video_id);
@@ -740,23 +772,14 @@ function speakWord(text, el) {
   window.speechSynthesis.speak(utt);
 }
 
-/* ── Last session persistence ── */
-const LAST_URL_KEY = 'lastVideoUrl';
-function saveLastUrl(url) {
-  try { localStorage.setItem(LAST_URL_KEY, url); } catch (_) {}
-}
-function loadLastUrl() {
-  try { return localStorage.getItem(LAST_URL_KEY) || ''; } catch (_) { return ''; }
-}
-
 /* ── Starred sentences (per video, localStorage) ── */
 function starKey(videoId) { return `stars_${videoId}`; }
 function loadStars(videoId) {
-  try { return JSON.parse(localStorage.getItem(starKey(videoId)) || '{}'); }
+  try { return JSON.parse(storage.getItem(starKey(videoId)) || '{}'); }
   catch { return {}; }
 }
 function saveStars() {
-  localStorage.setItem(starKey(currentVideoId), JSON.stringify(starredSentences));
+  storage.setItem(starKey(currentVideoId), JSON.stringify(starredSentences));
 }
 
 /* ── Unified filter (text search + chip) ── */
@@ -887,6 +910,7 @@ function renderCards(listEl) {
 function jumpToSentence(idx) {
   if (idx < 0 || idx >= transcript.length) return;
   currentIndex = idx;
+  addToRecent(currentVideoMeta, idx);
   highlightCard(idx);
   const s = transcript[idx];
   seekAndPlay(s.start, s.duration);
@@ -961,6 +985,7 @@ function openShadow(idx) {
   discardRecording();
   window.speechSynthesis?.cancel();
   shadowTarget = transcript[idx];
+  addToRecent(currentVideoMeta, idx);
 
   // Render English text with per-word TTS spans
   const words = shadowTarget.english.trim().split(/(\s+)/);
@@ -1263,6 +1288,8 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('popstate', e => {
     if (e.state?.page === 'player') {
       showPlayer(false);
+      document.getElementById('videoUrl').value = e.state.url;
+      loadVideo(true);
     } else {
       showHome();
     }
@@ -1292,10 +1319,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (card) loadFromUrl(card.dataset.url);
   });
 
-  // ── Home page: recent grid click ──
+  // Recent entries resume their own position.
   document.getElementById('recentGrid')?.addEventListener('click', e => {
     const card = e.target.closest('.feat-card');
-    if (card) loadFromUrl(card.dataset.url);
+    if (card) loadFromUrl(card.dataset.url, true);
   });
 
   // ── Home page: fav home grid click ──
@@ -1360,10 +1387,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (button.matches('.star-btn')) toggleStar(idx, button);
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && shadowTarget) {
+    if (document.hidden && (shadowTarget || segmentTimer)) {
       cancelAutoAdvance();
       pauseSource();
-      if (countdownTimer || recognition) {
+      window.speechSynthesis?.cancel();
+      if (countdownTimer || recognition || recordingActive) {
         discardRecording();
         document.getElementById('recordStatus').textContent = '页面已切到后台，录音已取消。';
       }
@@ -1379,11 +1407,11 @@ document.addEventListener('DOMContentLoaded', () => {
     translation.textContent = visible ? '双语' : '英文';
     translation.setAttribute('aria-pressed', String(visible));
   }
-  try { showTranslation(localStorage.getItem('showTranslation') !== 'false'); } catch {}
+  try { showTranslation(storage.getItem('showTranslation') !== 'false'); } catch {}
   translation.addEventListener('click', () => {
     const visible = translation.getAttribute('aria-pressed') !== 'true';
     showTranslation(visible);
-    try { localStorage.setItem('showTranslation', String(visible)); } catch {}
+    try { storage.setItem('showTranslation', String(visible)); } catch {}
   });
 
   // Speed buttons
@@ -1520,13 +1548,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Restore last watched URL into home input
-  const lastUrl = loadLastUrl();
-  if (lastUrl) {
-    const homeIn = document.getElementById('homeUrlInput');
-    if (homeIn) homeIn.value = lastUrl;
-    document.getElementById('videoUrl').value = lastUrl;
-  }
+  document.getElementById('resumeBtn').addEventListener('click', () => {
+    loadFromUrl(getRecent()[0]?.url, true);
+  });
+  homeInput.addEventListener('input', () => { homeBtn.disabled = !homeInput.value.trim(); });
 
   // Tab switching (UI only; subtitles tab is the functional one)
   document.querySelectorAll('.tab').forEach(tab => {

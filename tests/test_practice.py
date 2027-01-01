@@ -64,6 +64,7 @@ class Practice(unittest.TestCase):
             if item['cached']:
                 result = client.get('/api/transcript', query_string={'url': item['url']})
                 self.assertTrue(result.json['transcript'])
+                self.assertEqual(len(result.json['transcript']), item['sentence_count'])
                 self.assertEqual(result.json['video_id'], item['video_id'])
 
     def test_subtitles_and_stars(self):
@@ -147,3 +148,39 @@ class Practice(unittest.TestCase):
         p.evaluate('mock.events.onError({target:mock})')
         expect(p.locator('#retryPlayer')).to_be_visible()
         expect(p.locator('.sentence-card').first).to_be_visible()
+
+    def test_resume_and_clear_history(self):
+        p = self.page
+        self.open_video()
+        card = p.locator('.sentence-card').nth(12)
+        line = card.locator('.en-text').inner_text()
+        card.locator('.btn-card-shadow').click()
+        p.go_back()
+        p.reload()
+        expect(p.locator('#resumeLine')).to_have_text(line)
+        expect(p.locator('#resumeMeta')).to_contain_text('第 13 /')
+        p.locator('#resumeBtn').click()
+        expect(card).to_have_class('sentence-card active')
+        expect(card).to_be_in_viewport()
+        self.assertEqual(p.evaluate('starts'), 0)
+        p.go_back()
+        p.go_forward()
+        expect(card).to_have_class('sentence-card active')
+        p.go_back()
+        p.locator('#clearRecentBtn').click()
+        p.reload()
+        expect(p.locator('#resumeBtn')).to_be_hidden()
+        expect(p.locator('#recentSection')).to_be_hidden()
+
+    def test_blocked_storage(self):
+        p = self.page
+        p.evaluate("""Object.defineProperty(window, 'localStorage', {
+            get() { throw new Error('disabled'); }
+        })""")
+        self.open_video()
+        p.locator('.star-btn').first.click()
+        p.locator('#favBtn').click()
+        p.go_back()
+        expect(p.locator('#favHomeGrid .feat-card')).to_have_count(1)
+        p.locator('#resumeBtn').click()
+        expect(p.locator('.star-btn').first).to_have_text('★')

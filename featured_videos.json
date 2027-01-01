@@ -22,9 +22,9 @@
   },
   {
     "url": "https://www.youtube.com/watch?v=ReRcHdeUG9Y",
-    "title": "如何拥有更好的对话",
-    "author": "Celeste Headlee · TEDxCreativeCoast",
-    "cat": "ted",
+    "title": "为什么领导者最后吃饭",
+    "author": "Simon Sinek",
+    "cat": "biz",
     "level": "进阶"
   },
   {
@@ -57,23 +57,23 @@
   },
   {
     "url": "https://www.youtube.com/watch?v=8S0FDjFBj8o",
-    "title": "6 Minute English",
-    "author": "BBC Learning English",
+    "title": "如何在 TEDx 演讲中显得很聪明",
+    "author": "Will Stephen · TEDxNewYork",
     "cat": "learn",
     "level": "入门"
   },
   {
     "url": "https://www.youtube.com/watch?v=H14bBuluwB8",
-    "title": "睡眠的科学：为什么好好睡觉这么重要",
-    "author": "Matt Walker · TED",
+    "title": "坚毅：热情与坚持的力量",
+    "author": "Angela Lee Duckworth · TED",
     "cat": "life",
     "level": "中级"
   },
   {
     "url": "https://www.youtube.com/watch?v=lmyZMtPVodo",
-    "title": "如何与压力做朋友",
-    "author": "Kelly McGonigal · TED",
-    "cat": "life",
+    "title": "为什么优秀的领导者让人感到安全",
+    "author": "Simon Sinek · TED",
+    "cat": "biz",
     "level": "中级"
   },
   {
@@ -99,9 +99,9 @@
   },
   {
     "url": "https://www.youtube.com/watch?v=W3I3kAg2J7w",
-    "title": "互联网如何改变了世界",
-    "author": "Andrew Blum · TED",
-    "cat": "sci",
+    "title": "“追随梦想”这句话忽略了什么",
+    "author": "Grant Sanderson · Harvey Mudd",
+    "cat": "life",
     "level": "进阶"
   }
 ]

@@ -16,34 +16,28 @@
 
     <!-- Hero -->
     <section class="home-hero">
-      <div class="hero-rings">
-        <div class="ring r1"></div>
-        <div class="ring r2"></div>
-        <div class="ring r3"></div>
-        <div class="ring r4"></div>
-      </div>
       <div class="hero-body">
-        <div class="hero-icon">🎧</div>
-        <h1 class="hero-title">语镜</h1>
-        <p class="hero-sub">英语沉浸式跟读练习</p>
-        <div class="hero-badges">
-          <span class="hero-badge">✅ 精选库优先</span>
-          <span class="hero-badge">💾 成功解析自动缓存</span>
-          <span class="hero-badge">🎬 中英双语字幕</span>
-          <span class="hero-badge">🎤 跟读词句匹配</span>
-          <span class="hero-badge">🔁 单句精听跟读</span>
-          <span class="hero-badge">📱 支持 YouTube & Bilibili</span>
-        </div>
-        <p class="hero-note">
-          推荐优先使用已验证英文字幕的精选视频。成功解析过的视频会自动缓存，后续打开更稳定也更省 API 次数。
-        </p>
+        <h1 class="hero-title">
+          <svg viewBox="0 0 44 44" width="42" height="42" aria-hidden="true">
+            <rect width="44" height="44" rx="14" fill="#72edbd"/>
+            <path d="M10 20v5m6-11v16m6-22v28m6-20v12m6-9v6" stroke="#092722" stroke-width="3.5" stroke-linecap="round"/>
+          </svg>
+          语镜
+        </h1>
+        <p class="hero-sub">英语影子跟读 · 听原句，跟着说，回看漏读的词</p>
+        <button type="button" id="resumeBtn" class="resume-btn hidden">
+          <span>
+            <small id="resumeMeta"></small>
+            <strong id="resumeTitle"></strong>
+            <span id="resumeLine"></span>
+          </span>
+          <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        </button>
         <div class="hero-input-row">
-          <input id="homeUrlInput" class="hero-input" type="url"
-                 placeholder="粘贴 YouTube 或 Bilibili 链接…"
-                 autocomplete="off" spellcheck="false" />
-          <button id="homeLoadBtn" class="hero-btn">开始练习 →</button>
+          <input id="homeUrlInput" class="hero-input" type="url" aria-label="视频链接"
+                 placeholder="YouTube 或 Bilibili 链接" autocomplete="off" spellcheck="false" />
+          <button id="homeLoadBtn" class="hero-btn" disabled>导入视频</button>
         </div>
-        <p class="hero-hint">↓ 优先从下方“已验证英文字幕”的精选视频开始</p>
       </div>
     </section>
 
@@ -52,8 +46,7 @@
       <div class="section-header">
         <h2 class="section-heading">精选视频库</h2>
         <div class="section-header-right">
-          <span class="section-caption">已验证英文字幕</span>
-          <span id="librarySummary" class="section-summary">缓存加载中…</span>
+          <span id="librarySummary" class="section-summary">正在加载字幕库…</span>
         </div>
       </div>
       <!-- 分类标签 -->
@@ -62,7 +55,6 @@
         <button class="cat-tab" data-cat="ted">🎤 TED演讲</button>
         <button class="cat-tab" data-cat="learn">📖 英语学习</button>
         <button class="cat-tab" data-cat="life">🌱 生活</button>
-        <button class="cat-tab" data-cat="travel">✈️ 旅行</button>
         <button class="cat-tab" data-cat="biz">💼 商务</button>
         <button class="cat-tab" data-cat="sci">🔬 科技</button>
       </div>
