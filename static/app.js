@@ -140,6 +140,7 @@ function showPlayer(pushHistory = false) {
 
 function syncViewportMode() {
   const playerVisible = !document.getElementById('playerPage')?.classList.contains('hidden');
+  if (shadowTarget) positionShadow();
   document.body.style.overflow = (playerVisible && !isMobileLayout()) ? 'hidden' : '';
 }
 
@@ -548,7 +549,7 @@ async function loadVideo(resume = false) {
   transcript = [];
   currentVideoMeta = null;
   document.getElementById('topbarTitle').textContent = '语镜';
-  for (const id of ['controlBar', 'filterChips', 'favBtn', 'translationBtn', 'leftEmpty']) {
+  for (const id of ['controlBar', 'searchBar', 'emptyFilter', 'filterChips', 'favBtn', 'translationBtn', 'leftEmpty']) {
     document.getElementById(id).classList.add('hidden');
   }
   loadBtn.disabled = true;
@@ -572,10 +573,8 @@ async function loadVideo(resume = false) {
     currentVideoId = data.video_id;
     practiceScores    = loadScores(data.video_id);
     starredSentences  = loadStars(data.video_id);
-    activeFilterChip  = 'all';
-    document.querySelectorAll('#filterChips .chip').forEach(c =>
-      c.classList.toggle('active', c.dataset.filter === 'all'));
-    document.getElementById('filterChips')?.classList.remove('hidden');
+    document.getElementById('searchBar').classList.remove('hidden');
+    document.getElementById('filterChips').classList.remove('hidden');
 
     // Show control bar and reset speed to 1x
     document.getElementById('controlBar').classList.remove('hidden');
@@ -609,6 +608,7 @@ async function loadVideo(resume = false) {
 
     // Render subtitles first so a player failure never hides them
     renderCards(list);
+    resetFilters();
 
     vidSec.classList.remove('hidden');
     if (resume && idx > 0) {
@@ -652,14 +652,22 @@ function showSkeletons(listEl) {
     </div>`).join('');
 }
 
-/* ── Search filter (delegates to unified applyFilters) ── */
-function filterCards() { applyFilters(); }
+// Keep the queue fixed while reviewing, even when a new score changes membership.
+let visibleIndices = [];
+function adjacentSentence(step) {
+  const pos = visibleIndices.indexOf(transcript.indexOf(shadowTarget));
+  return pos < 0 ? undefined : visibleIndices[pos + step];
+}
+
+function moveShadow(step) {
+  const idx = adjacentSentence(step);
+  if (idx !== undefined) openShadow(idx);
+}
 
 /* ── Auto-advance after scoring ── */
 function startAutoAdvance() {
   cancelAutoAdvance();
-  const sentenceIdx = transcript.indexOf(shadowTarget);
-  if (sentenceIdx < 0 || sentenceIdx >= transcript.length - 1) return; // no next
+  if (adjacentSentence(1) === undefined) return;
   const bar  = document.getElementById('autoAdvanceBar');
   const fill = document.getElementById('autoAdvanceFill');
   const text = document.getElementById('autoAdvanceText');
@@ -685,10 +693,8 @@ function cancelAutoAdvance() {
 }
 
 function goNextSentence() {
-  const sentenceIdx = transcript.indexOf(shadowTarget);
-  const nextIdx = sentenceIdx + 1;
-  if (nextIdx < transcript.length) openShadow(nextIdx);
-  else closeShadow();
+  if (adjacentSentence(1) === undefined) closeShadow();
+  else moveShadow(1);
 }
 
 /* ── Confetti ── */
@@ -784,7 +790,13 @@ function saveStars() {
 
 /* ── Unified filter (text search + chip) ── */
 function applyFilters() {
-  const q = (document.getElementById('searchInput')?.value || '').toLowerCase().trim();
+  const q = document.getElementById('searchInput').value.toLowerCase().trim();
+  visibleIndices = [];
+  document.querySelectorAll('#filterChips .chip').forEach(chip => {
+    const active = chip.dataset.filter === activeFilterChip;
+    chip.classList.toggle('active', active);
+    chip.setAttribute('aria-pressed', String(active));
+  });
   document.querySelectorAll('.sentence-card').forEach(card => {
     const idx  = +card.dataset.idx;
     const item = transcript[idx];
@@ -796,8 +808,30 @@ function applyFilters() {
     if (activeFilterChip === 'starred')     matchChip = !!starredSentences[idx];
     if (activeFilterChip === 'unpracticed') matchChip = practiceScores[idx] === undefined;
     if (activeFilterChip === 'low')         matchChip = practiceScores[idx] !== undefined && practiceScores[idx] < 60;
-    card.style.display = (matchText && matchChip) ? '' : 'none';
+    const visible = Boolean(matchText && matchChip);
+    card.style.display = visible ? '' : 'none';
+    if (visible) visibleIndices.push(idx);
   });
+  const count = visibleIndices.length;
+  document.getElementById('emptyFilter').classList.toggle('hidden', count > 0);
+  document.getElementById('matchCount').textContent = q || activeFilterChip !== 'all' ? count + ' 句' : '';
+  document.querySelector('.kbd-hint')?.classList.toggle('hidden', !count);
+  if (!count) {
+    const empty = {
+      starred: '还没有收藏，点句子旁的 ☆ 即可收藏。',
+      unpracticed: '这段视频的每一句都练过了。',
+      low: '还没有低于 60 分的句子。'
+    };
+    document.getElementById('emptyMessage').textContent = q ? '没有匹配的句子，试试其他关键词。' : empty[activeFilterChip];
+  }
+  document.getElementById('subtitlesPanel').scrollTop = 0;
+}
+
+function resetFilters() {
+  document.getElementById('searchInput').value = '';
+  document.getElementById('searchClear').classList.add('hidden');
+  activeFilterChip = 'all';
+  applyFilters();
 }
 
 /* ── Audio level meter ── */
@@ -846,9 +880,11 @@ function updateSentencePos(idx) {
   const pos  = document.getElementById('sentencePos');
   const prev = document.getElementById('prevSentenceBtn');
   const next = document.getElementById('nextSentenceNavBtn');
-  if (pos)  pos.textContent = `${idx + 1} / ${transcript.length}`;
-  if (prev) prev.disabled = idx <= 0;
-  if (next) next.disabled = idx >= transcript.length - 1;
+  const position = visibleIndices.indexOf(idx);
+  pos.textContent = `${position + 1} / ${visibleIndices.length}`;
+  prev.disabled = position <= 0;
+  next.disabled = position >= visibleIndices.length - 1;
+  document.getElementById('nextBtn').textContent = next.disabled ? '完成练习' : '下一句 →';
 }
 
 /* ── Render sentence cards ── */
@@ -999,6 +1035,15 @@ function openShadow(idx) {
   document.getElementById('recordStatus').textContent = '';
   resetRecordBtn();
 
+  positionShadow();
+  updateSentencePos(idx);
+  cancelAutoAdvance();
+  document.getElementById('shadowModal').classList.add('open');
+  document.querySelector('.modal-box').scrollTop = 0;
+  seekAndPlay(shadowTarget.start, shadowTarget.duration, loopCount);
+}
+
+function positionShadow() {
   // On desktop, pin the overlay to the right column so it stays in that 1/3 area
   const overlay  = document.getElementById('shadowModal');
   const rightCol = document.querySelector('.right-col');
@@ -1013,11 +1058,6 @@ function openShadow(idx) {
     overlay.style.cssText = '';
     overlay.classList.remove('desktop-modal');
   }
-
-  updateSentencePos(idx);
-  cancelAutoAdvance();
-  overlay.classList.add('open');
-  seekAndPlay(shadowTarget.start, shadowTarget.duration, loopCount);
 }
 
 function closeShadow() {
@@ -1030,6 +1070,7 @@ function closeShadow() {
     pauseSource();
     window.speechSynthesis?.cancel();
     shadowTarget = null;
+    if (activeFilterChip === 'low' || activeFilterChip === 'unpracticed') applyFilters();
   }
 }
 
@@ -1428,26 +1469,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const modalOpen = document.getElementById('shadowModal').classList.contains('open');
 
     if (!modalOpen) {
+      const pos = visibleIndices.indexOf(currentIndex);
+      if (!visibleIndices.length) return;
       if (e.code === 'Space') {
         e.preventDefault();
         if (transcript.length === 0) return;
         if (platform === 'youtube' && player) {
           const state = player.getPlayerState?.();
           if (state === YT.PlayerState.PLAYING) player.pauseVideo();
-          else if (currentIndex >= 0) jumpToSentence(currentIndex);
-          else jumpToSentence(0);
+          else jumpToSentence(visibleIndices[Math.max(0, pos)]);
         }
       }
       if ((e.key === 'ArrowRight' || e.key === 'l') && transcript.length) {
         e.preventDefault();
-        jumpToSentence(Math.min(transcript.length - 1, (currentIndex < 0 ? 0 : currentIndex) + 1));
+        jumpToSentence(visibleIndices[Math.min(visibleIndices.length - 1, pos + 1)]);
       }
       if ((e.key === 'ArrowLeft' || e.key === 'j') && transcript.length) {
         e.preventDefault();
-        jumpToSentence(Math.max(0, (currentIndex < 0 ? 0 : currentIndex) - 1));
+        jumpToSentence(visibleIndices[Math.max(0, pos - 1)]);
       }
-      if (e.key === 's' && transcript.length && currentIndex >= 0) {
-        openShadow(currentIndex);
+      if (e.key === 's') {
+        openShadow(visibleIndices[Math.max(0, pos)]);
       }
     }
   });
@@ -1481,7 +1523,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // Search input (optional — element removed from player page)
+  document.getElementById('resetFilters').addEventListener('click', resetFilters);
   const searchInput = document.getElementById('searchInput');
   const searchClear = document.getElementById('searchClear');
   if (searchInput) {
@@ -1515,20 +1557,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
     activeFilterChip = chip.dataset.filter;
-    document.querySelectorAll('#filterChips .chip').forEach(c =>
-      c.classList.toggle('active', c === chip));
     applyFilters();
   });
 
-  // Modal prev / next navigation buttons
-  document.getElementById('prevSentenceBtn').addEventListener('click', () => {
-    const idx = transcript.indexOf(shadowTarget);
-    if (idx > 0) { cancelAutoAdvance(); openShadow(idx - 1); }
-  });
-  document.getElementById('nextSentenceNavBtn').addEventListener('click', () => {
-    const idx = transcript.indexOf(shadowTarget);
-    if (idx < transcript.length - 1) { cancelAutoAdvance(); openShadow(idx + 1); }
-  });
+  document.getElementById('prevSentenceBtn').addEventListener('click', () => moveShadow(-1));
+  document.getElementById('nextSentenceNavBtn').addEventListener('click', () => moveShadow(1));
 
   // Modal keyboard shortcuts
   document.addEventListener('keydown', e => {
@@ -1536,15 +1569,15 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!modalOpen) return;
     if (e.key === 'Escape') { e.preventDefault(); closeShadow(); return; }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.target.tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return;
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggleRecord(); }
     if (e.key === 'r' || e.key === 'R')     { e.preventDefault(); listenAgain(); }
     if (e.key === 'ArrowRight' || e.key === 'n') {
-      e.preventDefault(); cancelAutoAdvance(); goNextSentence();
+      e.preventDefault(); moveShadow(1);
     }
     if (e.key === 'ArrowLeft' || e.key === 'p') {
       e.preventDefault();
-      const prevIdx = transcript.indexOf(shadowTarget) - 1;
-      if (prevIdx >= 0) { cancelAutoAdvance(); openShadow(prevIdx); }
+      moveShadow(-1);
     }
   });
 

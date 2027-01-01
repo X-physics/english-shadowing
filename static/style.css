@@ -1862,3 +1862,34 @@ body {
   .feat-meta { gap: 4px; }
   .feat-title { font-size: 15px; }
 }
+
+/* Search and review controls */
+.search-input { min-width: 0; font-size: 16px; }
+.search-inner { min-height: 44px; padding-block: 4px; }
+.search-inner:focus-within { box-shadow: 0 0 0 2px var(--blue); }
+.search-clear { height: 32px; width: 32px; color: var(--label-2); }
+#matchCount { font-size: 12px; color: var(--label-2); white-space: nowrap; }
+.filter-chips .chip { min-height: 36px; flex: 1; padding-inline: 7px; }
+.chip.active, .cat-tab.active { background: #11734a; border-color: #11734a; color: white; }
+#emptyFilter { padding: 32px 18px; text-align: center; gap: 18px; }
+#resetFilters { min-height: 44px; }
+.modal-box {
+  max-height: 95vh; max-height: 95dvh; overflow-y: auto;
+  overscroll-behavior: contain; overflow-wrap: anywhere;
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+.modal-head { position: sticky; top: -8px; z-index: 2; padding-block: 6px; background: inherit; }
+.modal-head-left { flex-wrap: wrap; gap: 4px; }
+.modal-nav-btn, .close-btn { width: 38px; height: 38px; }
+@media (max-width: 768px) {
+  .kbd-hint { display: none; }
+  .btn-card-listen, .btn-card-shadow, .back-btn, .fav-btn, .star-btn { min-height: 42px; }
+  .star-btn, .back-btn, .fav-btn { min-width: 42px; }
+  .speed-btn { min-height: 32px; }
+  .modal-box { padding-inline: 14px; }
+  .modal-english { font-size: 20px; }
+  .sentence-card { scroll-margin-top: calc(min(56.25vw, 34vh) + 12px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
