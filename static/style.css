@@ -1534,14 +1534,14 @@ body {
   font-size: 10.5px;
   color: var(--label-3);
   text-align: center;
-  margin: -16px 0 18px;
+  margin: 0 0 14px;
   letter-spacing: .15px;
 }
 
 /* ── Toast notification ── */
 .toast {
   position: fixed;
-  bottom: 90px;
+  bottom: 24px;
   left: 50%;
   transform: translateX(-50%) translateY(12px);
   background: rgba(0,0,0,.82);
@@ -1576,8 +1576,8 @@ body {
   .home-hero { padding: 26px 14px; }
   .hero-btn { padding: 8px 10px; }
   .home-section { padding: 26px 14px 0; }
-  .cat-tabs,
-  .feat-grid { padding-left: 14px; padding-right: 14px; }
+  .cat-tabs { gap: 5px; flex-wrap: wrap; padding-bottom: 14px; }
+  .cat-tab { padding: 9px 0; flex: 1 0 auto; font-size: 12px; }
   .feat-grid { gap: 12px; padding-bottom: 0; }
   .feat-info { padding: 12px 13px 14px; }
   .feat-title { font-size: 13.5px; }
@@ -1892,4 +1892,14 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+.modal-box:focus { outline: none; }
+.btn-card-listen:disabled, .btn-listen:disabled { opacity: .55; cursor: default; }
+.feat-card:nth-child(3n+2) .thumb-placeholder { background: linear-gradient(130deg,#372f64,#1f4669); color: #b3d7ff; }
+.feat-card:nth-child(3n) .thumb-placeholder { background: linear-gradient(130deg,#482d42,#823e45); color: #ffd2bd; }
+.tts-hint { font-size: 12px; text-align: left; color: var(--label-2); }
+@media (max-width: 768px) {
+  .feat-card:hover { transform: none; }
+  .feat-card:hover .feat-play-overlay { opacity: 0; }
 }

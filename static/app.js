@@ -209,7 +209,7 @@ function clearRecent() {
 /* ── Build a featured card ── */
 function makeFeatCard(v) {
   const thumb = ytThumb(v.url);
-  const total = v.sentence_count;
+  const total = Number.isSafeInteger(v.sentence_count) ? v.sentence_count : 0;
   const done = total ? Object.keys(loadScores(v.video_id)).filter(i => +i < total).length : 0;
   const progress = total ? `<div class="feat-progress">${done ? `已练 ${done} / ${total} 句` : `${total} 句`}
     ${done ? `<progress value="${done}" max="${total}" aria-label="跟读进度"></progress>` : ''}
@@ -425,7 +425,29 @@ function waitForYouTubeApi() {
   return ytLoading;
 }
 
+// Offer synthetic speech only after a player error and an explicit tap.
+let reading = null;
+function stopReading() {
+  reading = null;
+  window.speechSynthesis?.cancel();
+}
+
+function setPlaybackFallback(failed) {
+  const available = Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
+  document.getElementById('playerHint').textContent = available
+    ? '可点「合成朗读」听设备朗读英文字幕。'
+    : '字幕已加载，可以继续跟读。';
+  document.querySelectorAll('.listen-label').forEach(label => {
+    label.textContent = failed ? (available ? '合成朗读' : '原音不可用') : '听原音';
+    label.closest('button').disabled = Boolean((failed && !available) ||
+      (label.closest('#shadowModal') && (recordingActive || countdownTimer || recognition)));
+  });
+  document.querySelector('.speed-group').classList.toggle('hidden',
+    platform === 'bilibili' || (failed && !available));
+}
+
 function resetPlayer() {
+  stopReading();
   clearTimeout(playerTimeout);
   clearSegmentTimer();
   stopSync();
@@ -433,7 +455,15 @@ function resetPlayer() {
   player = null;
   try { previous?.destroy(); } catch {}
   document.getElementById('playerNotice').classList.add('hidden');
-  document.getElementById('player').style.display = 'none';
+  // Some embeds remove the mount point on destroy instead of restoring it.
+  let mount = document.getElementById('player');
+  if (!mount || mount.tagName === 'IFRAME') {
+    mount?.remove();
+    mount = document.createElement('div');
+    mount.id = 'player';
+    document.getElementById('videoSection').prepend(mount);
+  }
+  mount.style.display = 'none';
   const bili = document.getElementById('bilibiliPlayer');
   bili.style.display = 'none';
   bili.removeAttribute('src');
@@ -441,12 +471,14 @@ function resetPlayer() {
 
 function showPlayerNotice() {
   resetPlayer();
+  setPlaybackFallback(true);
   document.getElementById('playerNotice').classList.remove('hidden');
 }
 
 async function initYouTubePlayer(videoId) {
   const session = videoSession;
   resetPlayer();
+  setPlaybackFallback(false);
   const ok = await waitForYouTubeApi();
   if (session !== videoSession) return;
   if (!ok) return showPlayerNotice();
@@ -476,13 +508,13 @@ async function initYouTubePlayer(videoId) {
 }
 
 function initBilibiliPlayer(bvid) {
+  setPlaybackFallback(false);
   bilibiliVideoId = bvid;
   document.getElementById('player').style.display = 'none';
   const iframe = document.getElementById('bilibiliPlayer');
   iframe.style.display = '';
   iframe.src = bilibiliEmbedUrl(bvid, 0, false);
-  // Bilibili can't push state changes, so we rely on manual sync
-  startSync();
+  // Cross-origin Bilibili embeds only support manual sentence selection.
 }
 
 function bilibiliEmbedUrl(bvid, t, autoplay) {
@@ -764,8 +796,9 @@ function showToast(msg, duration = 2000) {
 
 /* ── TTS word pronunciation ── */
 function speakWord(text, el) {
-  if (!window.speechSynthesis || recordingActive || countdownTimer) return;
-  window.speechSynthesis.cancel();
+  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance || recordingActive || countdownTimer || recognition) return;
+  pauseSource();
+  cancelAutoAdvance();
   const utt = new SpeechSynthesisUtterance(text.replace(/[^a-zA-Z'\-]/g, ''));
   utt.lang = 'en-US';
   utt.rate = 0.82;
@@ -897,7 +930,7 @@ function renderCards(listEl) {
     card.dataset.idx = idx;
 
     const best = practiceScores[idx];
-    const badgeHtml = best !== undefined
+    const badgeHtml = Number.isFinite(best)
       ? `<span class="score-badge ${best >= 80 ? 'good' : best >= 55 ? 'ok' : 'poor'}">${best}分</span>`
       : '';
 
@@ -914,7 +947,7 @@ function renderCards(listEl) {
       <div class="card-btns">
         <button class="btn-card-listen" data-idx="${idx}">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg>
-          听原音
+          <span class="listen-label">听原音</span>
         </button>
         <button class="btn-card-shadow" data-idx="${idx}">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15c1.66 0 3-1.34 3-3V6c0-1.66-1.34-3-3-3S9 4.34 9 6v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 15 6.7 12H5c0 3.42 2.72 6.23 6 6.72V22h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/></svg>
@@ -949,7 +982,7 @@ function jumpToSentence(idx) {
   addToRecent(currentVideoMeta, idx);
   highlightCard(idx);
   const s = transcript[idx];
-  seekAndPlay(s.start, s.duration);
+  playLine(s, 1);
 }
 
 /* Cancel any pending single-sentence timer */
@@ -957,7 +990,32 @@ function clearSegmentTimer() {
   if (segmentTimer) { clearTimeout(segmentTimer); segmentTimer = null; }
 }
 
+function playLine(line, repeats, automatic = false) {
+  clearSegmentTimer();
+  stopReading();
+  if (document.getElementById('playerNotice').classList.contains('hidden')) {
+    return seekAndPlay(line.start, line.duration, repeats);
+  }
+  if (automatic || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+  const utterance = new SpeechSynthesisUtterance(line.english);
+  reading = utterance;
+  utterance.lang = 'en-US';
+  utterance.rate = Number(document.querySelector('.speed-btn.active').dataset.rate);
+  utterance.onend = () => {
+    if (reading !== utterance) return;
+    reading = null;
+    if (repeats > 1) segmentTimer = setTimeout(() => playLine(line, repeats - 1), 600);
+  };
+  utterance.onerror = () => {
+    if (reading !== utterance) return;
+    reading = null;
+    showToast('朗读失败，请检查设备的英语语音设置');
+  };
+  window.speechSynthesis.speak(utterance);
+}
+
 function pauseSource() {
+  stopReading();
   clearSegmentTimer();
   if (platform === 'bilibili') {
     document.getElementById('bilibiliPlayer').contentWindow?.postMessage(
@@ -982,7 +1040,7 @@ function seekAndPlay(start, duration, repeats = 1) {
     return;
   }
   if (!player?.seekTo) {
-    showToast('原视频暂不可用，可以先读字幕练习');
+    if (!shadowTarget) showToast('视频正在加载，请稍后再试');
     return;
   }
   player.seekTo(start, true);
@@ -1019,7 +1077,6 @@ function toggleStar(idx, btn) {
 function openShadow(idx) {
   if (!transcript[idx]) return;
   discardRecording();
-  window.speechSynthesis?.cancel();
   shadowTarget = transcript[idx];
   addToRecent(currentVideoMeta, idx);
 
@@ -1039,8 +1096,10 @@ function openShadow(idx) {
   updateSentencePos(idx);
   cancelAutoAdvance();
   document.getElementById('shadowModal').classList.add('open');
+  document.querySelector('.main-layout').inert = true;
+  document.querySelector('.modal-box').focus({ preventScroll: true });
   document.querySelector('.modal-box').scrollTop = 0;
-  seekAndPlay(shadowTarget.start, shadowTarget.duration, loopCount);
+  playLine(shadowTarget, loopCount, true);
 }
 
 function positionShadow() {
@@ -1063,13 +1122,15 @@ function positionShadow() {
 function closeShadow() {
   cancelAutoAdvance();
   const overlay = document.getElementById('shadowModal');
+  document.querySelector('.main-layout').inert = false;
   overlay.classList.remove('open', 'desktop-modal');
   overlay.style.cssText = '';
   discardRecording();
   if (shadowTarget) {
     pauseSource();
-    window.speechSynthesis?.cancel();
+    const idx = transcript.indexOf(shadowTarget);
     shadowTarget = null;
+    document.querySelector(`.btn-card-shadow[data-idx="${idx}"]`)?.focus({ preventScroll: true });
     if (activeFilterChip === 'low' || activeFilterChip === 'unpracticed') applyFilters();
   }
 }
@@ -1077,7 +1138,7 @@ function closeShadow() {
 function listenAgain() {
   if (recordingActive || countdownTimer || recognition) return;
   cancelAutoAdvance();
-  if (shadowTarget) seekAndPlay(shadowTarget.start, shadowTarget.duration, loopCount);
+  if (shadowTarget) playLine(shadowTarget, loopCount);
 }
 
 /* ── Recording & Speech Recognition ── */
@@ -1093,7 +1154,9 @@ const MAX_RECORD_SECONDS = 60;
 function resetRecordBtn() {
   const btn = document.getElementById('recordBtn');
   btn.disabled = false;
-  document.getElementById('listenAgainBtn').disabled = false;
+  document.getElementById('listenAgainBtn').disabled =
+    !document.getElementById('playerNotice').classList.contains('hidden') &&
+    !(window.speechSynthesis && window.SpeechSynthesisUtterance);
   btn.className = 'btn-record';
   btn.innerHTML = `
     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15c1.66 0 3-1.34 3-3V6c0-1.66-1.34-3-3-3S9 4.34 9 6v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 15 6.7 12H5c0 3.42 2.72 6.23 6 6.72V22h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/></svg>
@@ -1141,14 +1204,13 @@ function toggleRecord() {
   const status = document.getElementById('recordStatus');
   srClass = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!srClass) {
-    status.textContent = '当前浏览器不支持语音识别，可以听原音并自主跟读。';
+    status.textContent = '当前浏览器不支持语音识别，可以对照字幕自主跟读。';
     return;
   }
 
   cancelAutoAdvance();
   discardRecording();
   pauseSource();
-  window.speechSynthesis?.cancel();
   const session = recordingSession;
   const btn = document.getElementById('recordBtn');
   document.getElementById('resultBox').classList.add('hidden');
@@ -1305,7 +1367,7 @@ function showResult(userText) {
   if (sentenceIdx >= 0) saveScore(sentenceIdx, score);
 
   // Celebrate high scores
-  if (score >= 80) fireConfetti();
+  if (score >= 80 && !matchMedia('(prefers-reduced-motion: reduce)').matches) fireConfetti();
 
   // Auto-advance countdown
   startAutoAdvance();
@@ -1428,10 +1490,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (button.matches('.star-btn')) toggleStar(idx, button);
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && (shadowTarget || segmentTimer)) {
+    if (document.hidden && (shadowTarget || segmentTimer || reading)) {
       cancelAutoAdvance();
       pauseSource();
-      window.speechSynthesis?.cancel();
       if (countdownTimer || recognition || recordingActive) {
         discardRecording();
         document.getElementById('recordStatus').textContent = '页面已切到后台，录音已取消。';
@@ -1463,6 +1524,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Keyboard shortcuts
   document.addEventListener('keydown', e => {
     if (document.getElementById('playerPage').classList.contains('hidden')) return;
+    if (e.target.tagName === 'BUTTON' && e.code === 'Space') return;
     // Don't hijack input fields
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     // Don't hijack when modal is open

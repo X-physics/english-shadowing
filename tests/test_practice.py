@@ -130,7 +130,7 @@ class Practice(unittest.TestCase):
             seekTo(t) { this.time=t; }
             playVideo(){ plays++; }
             pauseVideo(){ pauses++; }
-            destroy(){}
+            destroy(){ document.querySelector('#player').remove(); }
           }};
         }""")
         p.locator('#retryPlayer').click()
@@ -233,3 +233,47 @@ class Practice(unittest.TestCase):
         p.set_viewport_size({'width': 900, 'height': 430})
         p.locator('#closeModal').click()
         expect(p.locator('#shadowModal')).to_be_hidden()
+
+    def test_synthetic_voice_requires_tap_and_cancels_stale_repeats(self):
+        p = self.page
+        p.evaluate("""() => {
+          window.spoken = [];
+          window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+          Object.defineProperty(window, 'speechSynthesis', {value: {
+            speak(line) { spoken.push(line); }, cancel() {}
+          }});
+        }""")
+        self.open_video()
+        expect(p.locator('.btn-card-listen').first).to_have_text('合成朗读')
+        p.locator('[data-rate="0.75"]').click()
+        p.locator('.btn-card-shadow').first.click()
+        self.assertEqual(p.evaluate('spoken.length'), 0)
+        p.locator('[data-loops="2"]').click()
+        p.locator('#listenAgainBtn').click()
+        self.assertEqual(p.evaluate('spoken[0].rate'), 0.75)
+        self.assertEqual(p.evaluate('spoken[0].text'), p.locator('#modalEnglish').inner_text())
+        p.evaluate('spoken[0].onend()')
+        p.wait_for_function('spoken.length === 2')
+        p.locator('#nextSentenceNavBtn').click()
+        p.evaluate('spoken[1].onend()')
+        p.locator('#listenAgainBtn').click()
+        p.evaluate('spoken[2].onend()')
+        p.locator('#nextSentenceNavBtn').click()
+        p.wait_for_timeout(700)
+        self.assertEqual(p.evaluate('spoken.length'), 3)
+        p.locator('#closeModal').click()
+        self.assertTrue(p.locator('.btn-card-shadow').nth(2).evaluate('btn => document.activeElement === btn'))
+
+    def test_no_audio_services(self):
+        p = self.page
+        p.evaluate("""() => {
+          for (const key of ['speechSynthesis', 'SpeechRecognition', 'webkitSpeechRecognition']) {
+            Object.defineProperty(window, key, {value: undefined});
+          }
+        }""")
+        self.open_video()
+        expect(p.locator('.btn-card-listen').first).to_be_disabled()
+        p.locator('.btn-card-shadow').first.click()
+        expect(p.locator('#listenAgainBtn')).to_be_disabled()
+        p.locator('#recordBtn').click()
+        expect(p.locator('#recordStatus')).to_contain_text('自主跟读')
