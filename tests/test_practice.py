@@ -1,0 +1,149 @@
+"""Run with 'python -m unittest discover -s tests' after installing requirements,
+playwright and 'python -m playwright install chromium'. No external video or mic needed.
+"""
+import os
+import threading
+import unittest
+
+from playwright.sync_api import sync_playwright, expect
+from werkzeug.serving import make_server
+
+from app import app
+
+
+class Practice(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = make_server('127.0.0.1', 0, app)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch(executable_path=os.getenv('TEST_CHROMIUM'))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self.page = p = self.browser.new_page(viewport={'width': 390, 'height': 844})
+        self.errors = []
+        p.on('pageerror', lambda e: self.errors.append(str(e)))
+        p.route('https://**/*', lambda route: route.abort())
+        p.add_init_script("""
+          window.starts = 0;
+          window.SpeechRecognition = class {
+            start() { starts++; this.onstart(); }
+            stop() {
+              const row = [{transcript: document.querySelector('#modalEnglish').textContent}];
+              row.isFinal = true;
+              this.onresult({results:[row], resultIndex:0});
+              this.onend();
+            }
+            abort() {}
+          };
+        """)
+        p.goto(f'http://127.0.0.1:{self.server.server_port}')
+        p.set_default_timeout(6000)
+
+    def tearDown(self):
+        self.page.close()
+        self.assertEqual(self.errors, [])
+
+    def open_video(self, idx=0):
+        p = self.page
+        p.locator('#featuredGrid .feat-card').nth(idx).click()
+        p.locator('.sentence-card').first.wait_for()
+
+    def test_cached_library(self):
+        client = app.test_client()
+        videos = client.get('/api/library').json['items']
+        self.assertTrue(videos)
+        for item in videos:
+            if item['cached']:
+                result = client.get('/api/transcript', query_string={'url': item['url']})
+                self.assertTrue(result.json['transcript'])
+                self.assertEqual(result.json['video_id'], item['video_id'])
+
+    def test_subtitles_and_stars(self):
+        p = self.page
+        self.open_video()
+        expect(p.locator('#retryPlayer')).to_be_visible()
+        p.locator('#translationBtn').click()
+        expect(p.locator('.zh-text').first).to_be_hidden()
+        p.locator('#backBtn').click()
+        self.open_video(1)
+        p.locator('.star-btn').first.click()
+        expect(p.locator('.star-btn').first).to_have_text('★')
+        p.locator('.btn-card-shadow').first.click()
+        expect(p.locator('#modalChinese')).to_be_hidden()
+        p.locator('#closeModal').click()
+        p.reload()
+        self.open_video(1)
+        expect(p.locator('.star-btn').first).to_have_text('★')
+        expect(p.locator('.zh-text').first).to_be_hidden()
+        p.locator('#translationBtn').click()
+        expect(p.locator('.zh-text').first).to_be_visible()
+        for width in (320, 390, 1280):
+            p.set_viewport_size({'width': width, 'height': 844})
+            self.assertTrue(p.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+
+    def test_cancel_before_mic_start(self):
+        p = self.page
+        self.open_video()
+        p.locator('.btn-card-shadow').first.click()
+        p.locator('#recordBtn').click()
+        p.locator('#nextSentenceNavBtn').click()
+        expect(p.locator('#recordBtn')).to_be_enabled()
+        p.locator('#recordBtn').click()
+        p.locator('#closeModal').click()
+        p.wait_for_timeout(3500)
+        self.assertEqual(p.evaluate('starts'), 0)
+
+    def test_recording_and_navigation(self):
+        p = self.page
+        self.open_video()
+        p.locator('.btn-card-shadow').first.click()
+        p.locator('#recordBtn').click()
+        p.wait_for_function('starts === 1')
+        p.locator('#recordBtn').click()
+        expect(p.locator('#scoreText')).to_contain_text('100')
+        p.locator('#cancelAdvance').click()
+        p.locator('#nextSentenceNavBtn').click()
+        p.locator('#recordBtn').click()
+        p.wait_for_function('starts === 2')
+        p.go_back()
+        expect(p.locator('#homePage')).to_be_visible()
+        self.assertTrue(p.evaluate('!recordingActive && !recognition && !shadowTarget'))
+        self.assertEqual(p.locator('.score-badge').count(), 1)
+
+    def test_retry_speed_and_cancel_loop(self):
+        p = self.page
+        self.open_video()
+        p.evaluate("""() => {
+          window.pauses = window.plays = 0;
+          window.YT = {Player:class {
+            constructor(id, opts) { this.events=opts.events; window.mock=this; }
+            getCurrentTime(){ return this.time; }
+            seekTo(t) { this.time=t; }
+            playVideo(){ plays++; }
+            pauseVideo(){ pauses++; }
+            destroy(){}
+          }};
+        }""")
+        p.locator('#retryPlayer').click()
+        p.wait_for_function('window.mock')
+        p.locator('.btn-card-shadow').first.click()
+        p.locator('[data-loops="3"]').click()
+        p.locator('#listenAgainBtn').click()
+        p.wait_for_timeout(150)
+        self.assertEqual(p.evaluate('pauses'), 0)
+        p.evaluate('mock.time += shadowTarget.duration + 0.01')
+        p.wait_for_function('pauses === 1')
+        p.locator('#closeModal').click()
+        p.wait_for_timeout(800)
+        self.assertEqual(p.evaluate('plays'), 2)
+        p.evaluate('mock.events.onError({target:mock})')
+        expect(p.locator('#retryPlayer')).to_be_visible()
+        expect(p.locator('.sentence-card').first).to_be_visible()

@@ -30,7 +30,7 @@
           <span class="hero-badge">✅ 精选库优先</span>
           <span class="hero-badge">💾 成功解析自动缓存</span>
           <span class="hero-badge">🎬 中英双语字幕</span>
-          <span class="hero-badge">🎤 AI 实时评分</span>
+          <span class="hero-badge">🎤 跟读词句匹配</span>
           <span class="hero-badge">🔁 单句精听跟读</span>
           <span class="hero-badge">📱 支持 YouTube & Bilibili</span>
         </div>
@@ -92,7 +92,7 @@
       <span class="footer-sep">·</span>
       <span>支持 YouTube & Bilibili</span>
       <span class="footer-sep">·</span>
-      <span>数据本地保存，隐私无忧</span>
+      <span>练习进度保存在本机</span>
     </footer>
 
   </div><!-- /#homePage -->
@@ -120,6 +120,11 @@
 
         <div id="videoSection" class="video-section hidden">
           <div id="player"></div>
+          <div id="playerNotice" class="player-notice hidden" role="status">
+            <strong>暂时无法播放原视频</strong>
+            <span>字幕已加载，可以继续跟读。</span>
+            <button type="button" id="retryPlayer">重新加载视频</button>
+          </div>
           <iframe id="bilibiliPlayer"
             src="" scrolling="no" frameborder="0" allowfullscreen="true"
             style="display:none;width:100%;height:100%;border:none;"></iframe>
@@ -144,6 +149,7 @@
             </svg>
           </button>
           <div class="topbar-title" id="topbarTitle">语镜</div>
+          <button id="translationBtn" class="chip hidden" aria-pressed="true" aria-label="显示中文翻译">双语</button>
           <button id="favBtn" class="fav-btn hidden" title="收藏此视频">♡</button>
         </div>
         <!-- hidden inputs kept for JS compatibility -->
@@ -184,7 +190,7 @@
               <p>从精选视频开始更稳定</p>
               <p style="font-weight:400;color:var(--label-3);font-size:14px;margin-top:2px">
                 也可以手动粘贴链接尝试解析</p>
-              <p class="hint">自动获取字幕 · 中英双语对照<br>逐句跟读 · AI 评分反馈</p>
+              <p class="hint">自动获取字幕 · 中英双语对照<br>逐句跟读 · 词句匹配反馈</p>
             </div>
           </div>
         </div>
@@ -247,6 +253,7 @@
 
         <div id="resultBox" class="result-box hidden">
           <div id="scoreText" class="score-text"></div>
+          <p class="match-note">按识别出的单词与原句的匹配度计算，不评价口音或语调。</p>
           <div id="wordComp" class="word-comp"></div>
           <div id="userSaid" class="user-said"></div>
           <div class="result-actions">
@@ -266,7 +273,7 @@
 
 </div><!-- /.app -->
 
-<script src="https://www.youtube.com/iframe_api"></script>
+
 <script src="/static/app.js"></script>
 </body>
 </html>

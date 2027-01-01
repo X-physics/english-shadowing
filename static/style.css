@@ -1909,3 +1909,20 @@ body {
   /* Error */
   .error-msg { background: rgba(255,59,48,.12); border-color: rgba(255,59,48,.4); color: #FF6961; }
 }
+
+/* Shown in the video area when the player can't load */
+.player-notice {
+  height: 100%; min-height: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 12px; text-align: center;
+  color: rgba(255,255,255,.75); font-size: 14px; line-height: 1.6;
+}
+.player-notice strong { font-size: 16px; color: white; }
+#retryPlayer {
+  padding: 9px 16px; border: 1px solid #888; border-radius: 20px;
+  background: #222; color: white; font: inherit; cursor: pointer;
+}
+#translationBtn { min-height: 36px; }
+#translationBtn[aria-pressed="false"] { color: var(--blue); background: var(--blue-bg); }
+.english-only :is(.zh-text, .modal-chinese) { display: none; }
+.match-note { font-size: 12px; line-height: 1.5; color: var(--label-2); margin-bottom: 8px; }

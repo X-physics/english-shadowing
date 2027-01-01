@@ -85,6 +85,7 @@ function isMobileLayout() {
 }
 
 function showHome() {
+  closeShadow();
   // Pause video before leaving player page
   clearSegmentTimer();
   stopSync();
@@ -347,9 +348,7 @@ let segmentTimer = null;   // for single-sentence playback + auto-pause
 let favorites = new Set();
 let shadowTarget = null;
 let recognition = null;
-let isRecording = false;
 let loopCount = 1;             // how many times to play sentence before recording
-let autoAdvanceTimer = null;
 let autoAdvanceInterval = null;
 let starredSentences = {};     // { sentenceIdx: true } — persisted per video
 let activeFilterChip = 'all';  // 'all' | 'starred' | 'unpracticed' | 'low'
@@ -372,24 +371,82 @@ function esc(str) {
 }
 
 /* ── YouTube IFrame API ── */
-window.onYouTubeIframeAPIReady = function () {};
+let ytLoading;
+let videoSession = 0;
+let playerTimeout;
 
-function initYouTubePlayer(videoId) {
-  if (player) { player.destroy(); player = null; }
+// Load on demand. A slow third-party script must never delay the home page.
+function waitForYouTubeApi() {
+  if (window.YT?.Player) return Promise.resolve(true);
+  if (!ytLoading) {
+    ytLoading = new Promise(resolve => {
+      const script = document.createElement('script');
+      const finish = ok => {
+        clearTimeout(timer);
+        script.onerror = null;
+        window.onYouTubeIframeAPIReady = null;
+        if (!ok) { script.remove(); ytLoading = null; }
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), 10000);
+      window.onYouTubeIframeAPIReady = () => finish(!!window.YT?.Player);
+      script.onerror = () => finish(false);
+      script.src = 'https://www.youtube.com/iframe_api';
+      document.head.appendChild(script);
+    });
+  }
+  return ytLoading;
+}
+
+function resetPlayer() {
+  clearTimeout(playerTimeout);
+  clearSegmentTimer();
+  stopSync();
+  const previous = player;
+  player = null;
+  try { previous?.destroy(); } catch {}
+  document.getElementById('playerNotice').classList.add('hidden');
+  document.getElementById('player').style.display = 'none';
+  const bili = document.getElementById('bilibiliPlayer');
+  bili.style.display = 'none';
+  bili.removeAttribute('src');
+}
+
+function showPlayerNotice() {
+  resetPlayer();
+  document.getElementById('playerNotice').classList.remove('hidden');
+}
+
+async function initYouTubePlayer(videoId) {
+  const session = videoSession;
+  resetPlayer();
+  const ok = await waitForYouTubeApi();
+  if (session !== videoSession) return;
+  if (!ok) return showPlayerNotice();
+
   document.getElementById('player').style.display = '';
-  document.getElementById('bilibiliPlayer').style.display = 'none';
-
-  player = new YT.Player('player', {
-    videoId,
-    playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
-    events: {
-      onReady() { startSync(); },
-      onStateChange(e) {
-        if (e.data === YT.PlayerState.PLAYING) startSync();
-        else { stopSync(); syncNow(); }
+  try {
+    // The API replaces #player with an iframe. Keep errors in a sibling element.
+    playerTimeout = setTimeout(showPlayerNotice, 12000);
+    player = new YT.Player('player', {
+      videoId,
+      playerVars: { playsinline: 1, rel: 0 },
+      events: {
+        onReady(e) {
+          if (player !== e.target) return;
+          clearTimeout(playerTimeout);
+          setSpeed(Number(document.querySelector('.speed-btn.active').dataset.rate));
+          startSync();
+        },
+        onStateChange(e) {
+          if (player !== e.target) return;
+          if (e.data === YT.PlayerState.PLAYING) startSync();
+          else { stopSync(); syncNow(); }
+        },
+        onError(e) { if (player === e.target) showPlayerNotice(); }
       }
-    }
-  });
+    });
+  } catch { showPlayerNotice(); }
 }
 
 function initBilibiliPlayer(bvid) {
@@ -459,6 +516,16 @@ async function loadVideo() {
   const vidSec  = document.getElementById('videoSection');
   const list    = document.getElementById('sentencesList');
 
+  const session = ++videoSession;
+  closeShadow();
+  resetPlayer();
+  currentIndex = -1;
+  transcript = [];
+  currentVideoMeta = null;
+  document.getElementById('topbarTitle').textContent = '语镜';
+  for (const id of ['controlBar', 'filterChips', 'favBtn', 'translationBtn', 'leftEmpty']) {
+    document.getElementById(id).classList.add('hidden');
+  }
   loadBtn.disabled = true;
   loadBtn.textContent = '加载中…';
   loading.classList.remove('hidden');
@@ -469,6 +536,7 @@ async function loadVideo() {
     const res  = await fetch(`/api/transcript?url=${encodeURIComponent(url)}`);
     const data = await res.json();
 
+    if (session !== videoSession) return;
     if (data.error) { showError(data.error, list); return; }
 
     transcript    = data.transcript;
@@ -477,14 +545,15 @@ async function loadVideo() {
     practiceScores    = loadScores(data.video_id);
     starredSentences  = loadStars(data.video_id);
     activeFilterChip  = 'all';
-    document.querySelectorAll('.chip').forEach(c =>
+    document.querySelectorAll('#filterChips .chip').forEach(c =>
       c.classList.toggle('active', c.dataset.filter === 'all'));
     document.getElementById('filterChips')?.classList.remove('hidden');
 
     // Show control bar and reset speed to 1x
     document.getElementById('controlBar').classList.remove('hidden');
     document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b.dataset.rate === '1'));
-    if (player && player.setPlaybackRate) player.setPlaybackRate(1);
+    document.getElementById('translationBtn').classList.remove('hidden');
+    document.querySelector('.speed-group').classList.toggle('hidden', platform === 'bilibili');
     updateProgress();
 
     // Save current video meta for the favorite button
@@ -510,20 +579,29 @@ async function loadVideo() {
     // Close any open side panel when video loads
     if (activePanel) closeSidePanel(activePanel);
 
-    vidSec.classList.remove('hidden');
-    if (platform === 'bilibili') {
-      initBilibiliPlayer(data.video_id);
-    } else {
-      initYouTubePlayer(data.video_id);
-    }
+    // Render subtitles first so a player failure never hides them
     renderCards(list);
 
+    vidSec.classList.remove('hidden');
+    try {
+      if (platform === 'bilibili') {
+        initBilibiliPlayer(data.video_id);
+      } else {
+        initYouTubePlayer(data.video_id);
+      }
+    } catch (err) {
+      console.error('Player init failed', err);
+    }
+
   } catch {
+    if (session !== videoSession) return;
     showError('网络错误，请检查连接后重试', list);
   } finally {
-    loading.classList.add('hidden');
-    loadBtn.disabled = false;
-    loadBtn.textContent = '加载';
+    if (session === videoSession) {
+      loading.classList.add('hidden');
+      loadBtn.disabled = false;
+      loadBtn.textContent = '加载';
+    }
   }
 }
 
@@ -544,13 +622,6 @@ function showSkeletons(listEl) {
 
 /* ── Search filter (delegates to unified applyFilters) ── */
 function filterCards() { applyFilters(); }
-
-/* ── Play sentence N times ── */
-function playNTimes(n, start, duration, onDone) {
-  if (n <= 0) { if (onDone) onDone(); return; }
-  seekAndPlay(start, duration);
-  setTimeout(() => playNTimes(n - 1, start, duration, onDone), (duration + 0.6) * 1000);
-}
 
 /* ── Auto-advance after scoring ── */
 function startAutoAdvance() {
@@ -655,7 +726,7 @@ function showToast(msg, duration = 2000) {
 
 /* ── TTS word pronunciation ── */
 function speakWord(text, el) {
-  if (!window.speechSynthesis) return;
+  if (!window.speechSynthesis || recordingActive || countdownTimer) return;
   window.speechSynthesis.cancel();
   const utt = new SpeechSynthesisUtterance(text.replace(/[^a-zA-Z'\-]/g, ''));
   utt.lang = 'en-US';
@@ -707,10 +778,15 @@ function applyFilters() {
 }
 
 /* ── Audio level meter ── */
-async function startMeter() {
+async function startMeter(session) {
   stopMeter();
   try {
-    meterStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    if (session !== recordingSession || !recordingActive) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    meterStream = stream;
     meterCtx    = new (window.AudioContext || window.webkitAudioContext)();
     const src   = meterCtx.createMediaStreamSource(meterStream);
     const analyser = meterCtx.createAnalyser();
@@ -728,7 +804,7 @@ async function startMeter() {
       meterFrame = requestAnimationFrame(tick);
     };
     tick();
-  } catch (_) { /* mic already in use or denied — degrade gracefully */ }
+  } catch { if (session === recordingSession) stopMeter(); }
 }
 
 function stopMeter() {
@@ -805,16 +881,6 @@ function renderCards(listEl) {
   hint.className = 'kbd-hint';
   hint.textContent = '⌨️ 空格播放/暂停 · ← → 切换句子 · S 跟读';
   listEl.appendChild(hint);
-
-  // Event delegation for card buttons
-  listEl.addEventListener('click', e => {
-    const listenBtn = e.target.closest('.btn-card-listen');
-    const shadowBtn = e.target.closest('.btn-card-shadow');
-    const starBtn   = e.target.closest('.star-btn');
-    if (listenBtn) { const s = transcript[+listenBtn.dataset.idx]; seekAndPlay(s.start, s.duration); }
-    if (shadowBtn) openShadow(+shadowBtn.dataset.idx);
-    if (starBtn)   toggleStar(+starBtn.dataset.idx, starBtn);
-  });
 }
 
 /* ── Jump to sentence by index ── */
@@ -831,43 +897,47 @@ function clearSegmentTimer() {
   if (segmentTimer) { clearTimeout(segmentTimer); segmentTimer = null; }
 }
 
-/**
- * Seek to `start` and play.
- * If `duration` is provided, pause automatically after that many seconds.
- */
-function seekAndPlay(start, duration) {
+function pauseSource() {
   clearSegmentTimer();
-
   if (platform === 'bilibili') {
-    // Reload iframe with new timestamp + autoplay
-    const iframe = document.getElementById('bilibiliPlayer');
-    iframe.src = bilibiliEmbedUrl(bilibiliVideoId, start, true);
-    // Bilibili can't be paused via JS cross-origin reliably;
-    // show a visual overlay after the sentence duration instead.
-    if (duration > 0) {
-      segmentTimer = setTimeout(() => {
-        // Try postMessage pause (works on some player versions)
-        try {
-          iframe.contentWindow.postMessage(
-            JSON.stringify({ type: 'pause' }), '*'
-          );
-        } catch (_) {}
-        segmentTimer = null;
-      }, (duration + 0.3) * 1000);
+    document.getElementById('bilibiliPlayer').contentWindow?.postMessage(
+      JSON.stringify({ type: 'pause' }), 'https://player.bilibili.com');
+  } else {
+    player?.pauseVideo?.();
+  }
+}
+
+function seekAndPlay(start, duration, repeats = 1) {
+  clearSegmentTimer();
+  const finish = () => {
+    pauseSource();
+    if (repeats > 1) {
+      segmentTimer = setTimeout(() => seekAndPlay(start, duration, repeats - 1), 600);
     }
+  };
+  if (platform === 'bilibili') {
+    // No cross-origin media clock on Bilibili. Pause is best effort.
+    document.getElementById('bilibiliPlayer').src = bilibiliEmbedUrl(bilibiliVideoId, start, true);
+    segmentTimer = setTimeout(finish, (duration + 0.3) * 1000);
     return;
   }
-
-  // YouTube
-  if (!player || !player.seekTo) return;
+  if (!player?.seekTo) {
+    showToast('原视频暂不可用，可以先读字幕练习');
+    return;
+  }
   player.seekTo(start, true);
   player.playVideo();
-  if (duration > 0) {
-    segmentTimer = setTimeout(() => {
-      player.pauseVideo();
-      segmentTimer = null;
-    }, duration * 1000);
-  }
+  // Use media time so buffering and changes to playback rate don't cut a line short.
+  const deadline = performance.now() + (duration * 2 + 15) * 1000;
+  let reachedStart = false;
+  const tick = () => {
+    const time = player.getCurrentTime();
+    if (time >= start - 0.2 && time < start + duration) reachedStart = true;
+    if (reachedStart && time >= start + duration) return finish();
+    if (performance.now() > deadline) return clearSegmentTimer();
+    segmentTimer = setTimeout(tick, 50);
+  };
+  segmentTimer = setTimeout(tick, 50);
 }
 
 function toggleStar(idx, btn) {
@@ -887,6 +957,9 @@ function toggleStar(idx, btn) {
 
 /* ── Shadowing Modal ── */
 function openShadow(idx) {
+  if (!transcript[idx]) return;
+  discardRecording();
+  window.speechSynthesis?.cancel();
   shadowTarget = transcript[idx];
 
   // Render English text with per-word TTS spans
@@ -919,7 +992,7 @@ function openShadow(idx) {
   updateSentencePos(idx);
   cancelAutoAdvance();
   overlay.classList.add('open');
-  playNTimes(loopCount, shadowTarget.start, shadowTarget.duration);
+  seekAndPlay(shadowTarget.start, shadowTarget.duration, loopCount);
 }
 
 function closeShadow() {
@@ -927,12 +1000,18 @@ function closeShadow() {
   const overlay = document.getElementById('shadowModal');
   overlay.classList.remove('open', 'desktop-modal');
   overlay.style.cssText = '';
-  stopRecording();
-  shadowTarget = null;
+  discardRecording();
+  if (shadowTarget) {
+    pauseSource();
+    window.speechSynthesis?.cancel();
+    shadowTarget = null;
+  }
 }
 
 function listenAgain() {
-  if (shadowTarget) playNTimes(loopCount, shadowTarget.start, shadowTarget.duration);
+  if (recordingActive || countdownTimer || recognition) return;
+  cancelAutoAdvance();
+  if (shadowTarget) seekAndPlay(shadowTarget.start, shadowTarget.duration, loopCount);
 }
 
 /* ── Recording & Speech Recognition ── */
@@ -947,6 +1026,8 @@ const MAX_RECORD_SECONDS = 60;
 
 function resetRecordBtn() {
   const btn = document.getElementById('recordBtn');
+  btn.disabled = false;
+  document.getElementById('listenAgainBtn').disabled = false;
   btn.className = 'btn-record';
   btn.innerHTML = `
     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15c1.66 0 3-1.34 3-3V6c0-1.66-1.34-3-3-3S9 4.34 9 6v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 15 6.7 12H5c0 3.42 2.72 6.23 6 6.72V22h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/></svg>
@@ -970,186 +1051,136 @@ function clearRecordTimers() {
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
 }
 
-function toggleRecord() {
-  if (isRecording) { stopRecording(); return; }
+let recordingSession = 0;
+let restartTimer = null;
+let proactiveTimer = null;
 
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    document.getElementById('recordStatus').textContent = '您的浏览器不支持语音识别，请使用 Chrome 浏览器';
+// Navigating away discards the attempt. Only an explicit stop should score it.
+function discardRecording() {
+  recordingSession++;
+  recordingActive = false;
+  clearTimeout(restartTimer);
+  clearTimeout(proactiveTimer);
+  clearRecordTimers();
+  killRecognition();
+  stopMeter();
+  resetRecordBtn();
+  accumulatedText = '';
+}
+
+function toggleRecord() {
+  if (!shadowTarget) return;
+  if (recordingActive) return stopRecording();
+  if (countdownTimer || recognition) return;
+  const status = document.getElementById('recordStatus');
+  srClass = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!srClass) {
+    status.textContent = '当前浏览器不支持语音识别，可以听原音并自主跟读。';
     return;
   }
-  srClass = SR;
 
-  const btn    = document.getElementById('recordBtn');
-  const status = document.getElementById('recordStatus');
-
-  // Fully kill previous session
-  recordingActive = false;
-  killRecognition();
-  accumulatedText = '';
-
-  // Pause video so it doesn't feed into the mic
-  clearSegmentTimer();
-  if (platform === 'bilibili') {
-    try {
-      const iframe = document.getElementById('bilibiliPlayer');
-      iframe.contentWindow.postMessage(JSON.stringify({ type: 'pause' }), '*');
-    } catch (_) {}
-  } else if (player && player.pauseVideo) {
-    player.pauseVideo();
-  }
-
-  // 3-second countdown
-  let count = 3;
-  status.textContent = `${count} 秒后开始录音…`;
+  cancelAutoAdvance();
+  discardRecording();
+  pauseSource();
+  window.speechSynthesis?.cancel();
+  const session = recordingSession;
+  const btn = document.getElementById('recordBtn');
+  document.getElementById('resultBox').classList.add('hidden');
+  document.getElementById('listenAgainBtn').disabled = true;
   btn.disabled = true;
-
-  const cd = setInterval(() => {
-    count--;
-    if (count > 0) {
-      status.textContent = `${count} 秒后开始录音…`;
-    } else {
-      clearInterval(cd);
-      btn.disabled = false;
-      recordingActive = true;          // set BEFORE spawning
-
-      // Auto-stop after MAX_RECORD_SECONDS
-      clearRecordTimers();
-      let remaining = MAX_RECORD_SECONDS;
-      autoStopTimer = setTimeout(() => {
-        if (recordingActive) stopRecording();
-      }, MAX_RECORD_SECONDS * 1000);
-
-      // Countdown display in status bar
-      countdownTimer = setInterval(() => {
-        remaining--;
-        if (remaining <= 0) { clearInterval(countdownTimer); countdownTimer = null; }
-        else if (recordingActive) {
-          status.textContent = `🎤 录音中… 剩余 ${remaining}s（读完后点停止录音）`;
-        }
-      }, 1000);
-
-      startMeter();
-      setTimeout(() => spawnRec(btn, status), 200);
+  let count = 3;
+  status.textContent = count + ' 秒后开始录音…';
+  countdownTimer = setInterval(() => {
+    if (--count > 0) {
+      status.textContent = count + ' 秒后开始录音…';
+      return;
     }
+    clearRecordTimers();
+    recordingActive = true;
+    btn.disabled = false;
+    btn.className = 'btn-record recording';
+    btn.textContent = '停止录音';
+    status.textContent = '正在启动麦克风…';
+    let remaining = MAX_RECORD_SECONDS;
+    autoStopTimer = setTimeout(stopRecording, remaining * 1000);
+    countdownTimer = setInterval(() => {
+      status.textContent = '录音中，剩余 ' + (--remaining) + ' 秒';
+    }, 1000);
+    startMeter(session);
+    spawnRec(session, status);
   }, 1000);
 }
 
-/**
- * Spawn one SpeechRecognition instance.
- *
- * Chrome's Web Speech API has an internal hard limit of ~10 seconds per
- * session. We cannot prevent it from firing onend. Instead we PROACTIVELY
- * call rec.stop() after 7 seconds (before Chrome's limit), which gives us
- * full control of the restart timing. The gap between stop and the next
- * start is ~100 ms — almost nothing.
- *
- * Text is accumulated across restarts in accumulatedText.
- */
-const PROACTIVE_RESTART_MS = 7000;   // restart every 7 s to beat Chrome's ~10 s limit
-
-function spawnRec(btn, status) {
-  if (!recordingActive) return;
-
-  const rec = new srClass();
-  recognition = rec;
-  rec.lang = 'en-US';
-  rec.continuous = false;      // false is more reliable for short sessions
-  rec.interimResults = true;
-  rec.maxAlternatives = 1;
-
-  let proactiveTimer = null;   // fires at 7 s to proactively restart
-
-  rec.onstart = () => {
-    isRecording = true;
-    btn.className = 'btn-record recording';
-    btn.innerHTML = `
-      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-      停止录音`;
-
-    // Schedule proactive stop before Chrome's internal timeout
-    proactiveTimer = setTimeout(() => {
-      if (recordingActive && recognition === rec) {
-        try { rec.stop(); } catch (_) {}
-        // onend will restart us
-      }
-    }, PROACTIVE_RESTART_MS);
-  };
-
-  rec.onresult = e => {
-    if (!recordingActive) return;
-    let interim = '';
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      if (e.results[i].isFinal) {
-        accumulatedText += e.results[i][0].transcript + ' ';
-      } else {
-        interim += e.results[i][0].transcript;
-      }
-    }
-    if (interim) status.textContent = `识别中：${interim}`;
-  };
-
-  rec.onerror = e => {
-    clearTimeout(proactiveTimer);
-    if (e.error === 'no-speech' || e.error === 'aborted') return; // non-fatal
-    recordingActive = false;
-    isRecording = false;
-    clearRecordTimers();
-    stopMeter();
-    resetRecordBtn();
-    const msgs = {
-      'not-allowed':   '请在浏览器设置中允许麦克风权限后重试',
-      'network':       '网络错误，语音识别需要联网',
-      'audio-capture': '未检测到麦克风，请检查设备',
-    };
-    status.textContent = msgs[e.error] || `识别出错：${e.error}`;
-  };
-
-  rec.onend = () => {
-    clearTimeout(proactiveTimer);
-    if (recordingActive) {
-      // Chrome's audio pipeline can get "stuck" on macOS after the first session
-      // ends — subsequent start() calls succeed visually but capture no audio.
-      // Fix: briefly acquire then immediately release the mic via getUserMedia to
-      // force Chrome to fully reset its internal audio stack, then restart.
-      status.textContent = '🔄 重新连接麦克风…';
-      navigator.mediaDevices.getUserMedia({ audio: true })
-        .then(stream => {
-          stream.getTracks().forEach(t => t.stop()); // release immediately
-          setTimeout(() => spawnRec(btn, status), 200);
-        })
-        .catch(() => {
-          // getUserMedia failed (permission revoked?) — retry anyway
-          setTimeout(() => spawnRec(btn, status), 300);
-        });
-    } else {
-      // User pressed stop (or 60 s timer fired) — finalize and score
-      isRecording = false;
-      resetRecordBtn();
-      const text = accumulatedText.trim();
-      if (text) showResult(text);
-      else status.textContent = '未识别到内容，请再试一次';
-    }
-  };
-
+function spawnRec(session, status) {
+  if (!recordingActive || session !== recordingSession) return;
   try {
+    const rec = new srClass();
+    recognition = rec;
+    rec.lang = 'en-US';
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.onstart = () => {
+      if (!recordingActive) return;
+      status.textContent = '录音中，读完后点停止录音';
+      // Keep recognition sessions short for browsers that limit continuous speech.
+      proactiveTimer = setTimeout(() => {
+        if (recordingActive && recognition === rec) {
+          try { rec.stop(); } catch {}
+        }
+      }, 7000);
+    };
+    rec.onresult = e => {
+      // Final words may arrive between stop() and onend.
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const text = e.results[i][0].transcript;
+        if (e.results[i].isFinal) accumulatedText += text + ' ';
+        else interim += text;
+      }
+      if (interim) status.textContent = '识别中：' + interim;
+    };
+    rec.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      discardRecording();
+      const messages = {
+        'not-allowed': '请在浏览器设置中允许麦克风权限后重试',
+        'network': '网络错误，语音识别需要联网',
+        'audio-capture': '未检测到麦克风，请检查设备',
+      };
+      status.textContent = messages[e.error] || '识别出错：' + e.error;
+    };
+    rec.onend = () => {
+      clearTimeout(proactiveTimer);
+      recognition = null;
+      if (!recordingActive) return finishRecording();
+      restartTimer = setTimeout(() => spawnRec(session, status), 250);
+    };
     rec.start();
-  } catch (_) {
-    // start() threw (e.g. called too soon) — back off and retry
-    if (recordingActive) setTimeout(() => spawnRec(btn, status), 300);
+  } catch {
+    discardRecording();
+    status.textContent = '无法启动语音识别，请检查麦克风权限后重试。';
   }
 }
 
+function finishRecording() {
+  const text = accumulatedText.trim();
+  discardRecording();
+  if (!shadowTarget) return;
+  if (text) showResult(text);
+  else document.getElementById('recordStatus').textContent = '未识别到内容，请再试一次';
+}
+
 function stopRecording() {
-  recordingActive = false;          // onend will see this and finalize
+  recordingActive = false;
   clearRecordTimers();
+  clearTimeout(restartTimer);
+  clearTimeout(proactiveTimer);
   stopMeter();
-  if (recognition) {
-    try { recognition.stop(); } catch (_) {}
-    // Do NOT null callbacks here — onend must fire to show the result
-  }
-  isRecording = false;
-  resetRecordBtn();
+  if (!recognition) return finishRecording();
+  document.getElementById('recordBtn').disabled = true;
+  // Recover even if the browser never sends onend.
+  restartTimer = setTimeout(finishRecording, 2000);
+  try { recognition.stop(); } catch { finishRecording(); }
 }
 
 /* ── Scoring ── */
@@ -1319,6 +1350,42 @@ document.addEventListener('DOMContentLoaded', () => {
   // Favorite (heart) button in topbar
   document.getElementById('favBtn').addEventListener('click', toggleFav);
 
+  // Bind only once: the list survives video changes.
+  document.getElementById('sentencesList').addEventListener('click', e => {
+    const button = e.target.closest('button[data-idx]');
+    if (!button) return;
+    const idx = Number(button.dataset.idx);
+    if (button.matches('.btn-card-listen')) jumpToSentence(idx);
+    if (button.matches('.btn-card-shadow')) openShadow(idx);
+    if (button.matches('.star-btn')) toggleStar(idx, button);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && shadowTarget) {
+      cancelAutoAdvance();
+      pauseSource();
+      if (countdownTimer || recognition) {
+        discardRecording();
+        document.getElementById('recordStatus').textContent = '页面已切到后台，录音已取消。';
+      }
+    }
+  });
+  document.getElementById('retryPlayer').addEventListener('click', () => {
+    if (platform === 'youtube') initYouTubePlayer(currentVideoId);
+  });
+
+  const translation = document.getElementById('translationBtn');
+  function showTranslation(visible) {
+    document.getElementById('playerPage').classList.toggle('english-only', !visible);
+    translation.textContent = visible ? '双语' : '英文';
+    translation.setAttribute('aria-pressed', String(visible));
+  }
+  try { showTranslation(localStorage.getItem('showTranslation') !== 'false'); } catch {}
+  translation.addEventListener('click', () => {
+    const visible = translation.getAttribute('aria-pressed') !== 'true';
+    showTranslation(visible);
+    try { localStorage.setItem('showTranslation', String(visible)); } catch {}
+  });
+
   // Speed buttons
   document.querySelectorAll('.speed-btn').forEach(btn => {
     btn.addEventListener('click', () => setSpeed(parseFloat(btn.dataset.rate)));
@@ -1326,6 +1393,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Keyboard shortcuts
   document.addEventListener('keydown', e => {
+    if (document.getElementById('playerPage').classList.contains('hidden')) return;
     // Don't hijack input fields
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     // Don't hijack when modal is open
@@ -1419,7 +1487,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
     activeFilterChip = chip.dataset.filter;
-    document.querySelectorAll('.chip').forEach(c =>
+    document.querySelectorAll('#filterChips .chip').forEach(c =>
       c.classList.toggle('active', c === chip));
     applyFilters();
   });
