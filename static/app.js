@@ -70,7 +70,7 @@ function toggleFav() {
     showToast('已移除收藏');
   } else {
     favs.unshift(currentVideoMeta);
-    showToast('❤️ 已加入收藏');
+    showToast('已加入收藏');
   }
   saveFavs(favs);
   syncFavBtn();
@@ -226,7 +226,7 @@ function advanceReview() {
     const total = reviewSession.items.length;
     reviewSession = null;
     closeShadow();
-    showToast(`🎉 本轮复习完成（${total} 句）`);
+    showToast(`本轮复习完成（${total} 句）`);
     showHome();
     return;
   }
@@ -455,9 +455,9 @@ function makeFeatCard(v) {
   const thumb = ytThumb(v.url);
   const cfg   = CAT_CONFIG[v.cat] || {};
   const badge = cfg.label
-    ? `<span class="feat-cat-badge" style="background:${cfg.color}">${cfg.label}</span>`
+    ? `<span class="feat-cat-badge">${cfg.label}</span>`
     : '';
-  const src = (v.platform === 'bilibili') ? '📺 Bilibili' : '▶️ YouTube';
+  const src = (v.platform === 'bilibili') ? 'Bilibili' : 'YouTube';
   const metaPill = v.level
     ? `<span class="feat-level">${esc(v.level)}</span>`
     : '';
@@ -535,7 +535,7 @@ function renderHomeGrid() {
     : effectiveBase.filter(v => v.cat === activeCat);
   grid.innerHTML = list.length
     ? list.map(makeFeatCard).join('')
-    : '<div class="feat-empty">该分类下暂时还没有已缓存视频，稍后再来看看 ✨</div>';
+    : '<div class="feat-empty">该分类下暂时还没有已缓存视频，稍后再来看看</div>';
 }
 
 function renderRecentSection() {
@@ -1184,7 +1184,7 @@ function renderCards(listEl) {
   // Keyboard hint at bottom
   const hint = document.createElement('div');
   hint.className = 'kbd-hint';
-  hint.textContent = '⌨️ 空格播放/暂停 · ← → 切换句子 · S 跟读';
+  hint.textContent = '空格播放/暂停 · ← → 切换句子 · S 跟读';
   listEl.appendChild(hint);
 
   // Event delegation for card buttons — bind ONCE. renderCards runs on
@@ -1373,8 +1373,8 @@ function applySubtitleMode() {
     b.classList.toggle('active', b.dataset.submode === subtitleMode));
   if (hint) {
     hint.textContent = subtitleMode === 'both'
-      ? '💬 点击单词听发音'
-      : '👀 先盲跟，卡住时点击模糊处偷看一眼';
+      ? '点击单词听发音'
+      : '先盲跟，卡住时点击模糊处偷看一眼';
   }
 }
 
@@ -1502,7 +1502,7 @@ function showVoiceCompare() {
 function showRecordingOnlyResult() {
   const scoreEl = document.getElementById('scoreText');
   scoreEl.className = 'score-text ok';
-  scoreEl.textContent = '🎧 录好了';
+  scoreEl.textContent = '录好了';
   document.getElementById('scoreDetail').textContent =
     '此浏览器不支持语音识别评分，听听原音和你的录音，差距最明显的地方就是下一次的重点。';
   document.getElementById('wordComp').innerHTML = '';
@@ -1587,7 +1587,7 @@ function toggleRecord() {
         remaining--;
         if (remaining <= 0) { clearInterval(countdownTimer); countdownTimer = null; }
         else if (recordingActive) {
-          status.textContent = `🎤 录音中… 剩余 ${remaining}s（读完后点停止录音）`;
+          status.textContent = `录音中… 剩余 ${remaining}s（读完后点停止录音）`;
         }
       }, 1000);
 
@@ -1601,7 +1601,7 @@ function toggleRecord() {
         btn.innerHTML = `
           <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
           停止录音`;
-        status.textContent = '🎤 录音中…读完后点停止录音';
+        status.textContent = '录音中…读完后点停止录音';
       }
     }
   }, 1000);
@@ -1685,7 +1685,7 @@ function spawnRec(btn, status) {
       // ends — subsequent start() calls succeed visually but capture no audio.
       // Fix: briefly acquire then immediately release the mic via getUserMedia to
       // force Chrome to fully reset its internal audio stack, then restart.
-      status.textContent = '🔄 重新连接麦克风…';
+      status.textContent = '重新连接麦克风…';
       navigator.mediaDevices.getUserMedia({ audio: true })
         .then(stream => {
           stream.getTracks().forEach(t => t.stop()); // release immediately
@@ -1827,13 +1827,13 @@ function showResult(userText) {
   const scoreEl = document.getElementById('scoreText');
   if (score >= 80) {
     scoreEl.className = 'score-text good';
-    scoreEl.textContent = `${score} 分  🎉 太棒了！`;
+    scoreEl.textContent = `${score} 分 · 太棒了`;
   } else if (score >= 55) {
     scoreEl.className = 'score-text ok';
-    scoreEl.textContent = `${score} 分  👍 不错，继续！`;
+    scoreEl.textContent = `${score} 分 · 不错，继续`;
   } else {
     scoreEl.className = 'score-text poor';
-    scoreEl.textContent = `${score} 分  💪 再练练！`;
+    scoreEl.textContent = `${score} 分 · 再练练`;
   }
 
   // Detail line: what went wrong + speaking-rate comparison.

@@ -2,8 +2,13 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+  <meta name="description" content="语镜 — 用影子跟读提升英语口语。逐句精听、录音对比、语音识别评分与间隔复习。" />
   <title>语镜 · 英语跟读</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2715%27%20fill%3D%27%231d1d1f%27/%3E%3Cdefs%3E%3ClinearGradient%20id%3D%27g%27%20x1%3D%270%27%20x2%3D%271%27%3E%3Cstop%20offset%3D%270%27%20stop-color%3D%27%237d7aff%27/%3E%3Cstop%20offset%3D%27.5%27%20stop-color%3D%27%232997ff%27/%3E%3Cstop%20offset%3D%271%27%20stop-color%3D%27%2332d6a0%27/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg%20fill%3D%27url%28%23g%29%27%3E%3Crect%20x%3D%2713%27%20y%3D%2726%27%20width%3D%275%27%20height%3D%2712%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2722%27%20y%3D%2719%27%20width%3D%275%27%20height%3D%2726%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2731%27%20y%3D%2713%27%20width%3D%275%27%20height%3D%2738%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2740%27%20y%3D%2721%27%20width%3D%275%27%20height%3D%2722%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2749%27%20y%3D%2727%27%20width%3D%275%27%20height%3D%2710%27%20rx%3D%272.5%27/%3E%3C/g%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2715%27%20fill%3D%27%231d1d1f%27/%3E%3Cdefs%3E%3ClinearGradient%20id%3D%27g%27%20x1%3D%270%27%20x2%3D%271%27%3E%3Cstop%20offset%3D%270%27%20stop-color%3D%27%237d7aff%27/%3E%3Cstop%20offset%3D%27.5%27%20stop-color%3D%27%232997ff%27/%3E%3Cstop%20offset%3D%271%27%20stop-color%3D%27%2332d6a0%27/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg%20fill%3D%27url%28%23g%29%27%3E%3Crect%20x%3D%2713%27%20y%3D%2726%27%20width%3D%275%27%20height%3D%2712%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2722%27%20y%3D%2719%27%20width%3D%275%27%20height%3D%2726%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2731%27%20y%3D%2713%27%20width%3D%275%27%20height%3D%2738%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2740%27%20y%3D%2721%27%20width%3D%275%27%20height%3D%2722%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2749%27%20y%3D%2727%27%20width%3D%275%27%20height%3D%2710%27%20rx%3D%272.5%27/%3E%3C/g%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -14,41 +19,58 @@
        ══════════════════════════════════════ -->
   <div id="homePage" class="home-page">
 
+    <!-- 顶部导航 -->
+    <nav class="home-nav">
+      <div class="nav-inner">
+        <a class="brand" href="#" onclick="return false">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="brand-name">语镜</span>
+        </a>
+        <div class="nav-links">
+          <a href="#librarySection">精选视频</a>
+          <a href="#statsSection">今日练习</a>
+        </div>
+        <button class="nav-cta" onclick="document.getElementById('homeUrlInput').focus()">开始练习</button>
+      </div>
+    </nav>
+
     <!-- Hero -->
     <section class="home-hero">
-      <div class="hero-rings">
-        <div class="ring r1"></div>
-        <div class="ring r2"></div>
-        <div class="ring r3"></div>
-        <div class="ring r4"></div>
-      </div>
+      <div class="hero-glow" aria-hidden="true"></div>
       <div class="hero-body">
-        <div class="hero-icon">🎧</div>
-        <h1 class="hero-title">语镜</h1>
-        <p class="hero-sub">英语沉浸式跟读练习</p>
-        <div class="hero-badges">
-          <span class="hero-badge">✅ 精选库优先</span>
-          <span class="hero-badge">💾 成功解析自动缓存</span>
-          <span class="hero-badge">🎬 中英双语字幕</span>
-          <span class="hero-badge">🎤 语音识别评分</span>
-          <span class="hero-badge">🔁 单句精听跟读</span>
-          <span class="hero-badge">📱 支持 YouTube & Bilibili</span>
+        <p class="hero-eyebrow">影子跟读 · SHADOWING</p>
+        <h1 class="hero-title">听见自己。<br /><span class="grad-text">说得更好。</span></h1>
+        <p class="hero-sub">把任何一条 YouTube 或 Bilibili 视频，变成逐句跟读的口语课。<br class="hero-br" />听原音、开口跟、录下来对比——像照镜子一样，看见自己的进步。</p>
+        <div class="waveform" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
         </div>
-        <p class="hero-note">
-          推荐优先使用已验证英文字幕的精选视频。成功解析过的视频会自动缓存，后续打开更稳定也更省 API 次数。
-        </p>
         <div class="hero-input-row">
           <input id="homeUrlInput" class="hero-input" type="url"
-                 placeholder="粘贴 YouTube 或 Bilibili 链接…"
+                 placeholder="粘贴 YouTube 或 Bilibili 链接"
                  autocomplete="off" spellcheck="false" />
-          <button id="homeLoadBtn" class="hero-btn">开始练习 →</button>
+          <button id="homeLoadBtn" class="hero-btn">开始练习</button>
         </div>
-        <p class="hero-hint">↓ 优先从下方“已验证英文字幕”的精选视频开始</p>
+        <p class="hero-hint">或从下方已验证英文字幕的精选视频开始</p>
+        <div class="hero-features">
+          <div class="hero-feature">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4"/></svg>
+            <strong>逐句精听</strong><span>双语字幕 · 盲跟模式</span>
+          </div>
+          <div class="hero-feature">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            <strong>录音对比</strong><span>原音与我的声音 A/B</span>
+          </div>
+          <div class="hero-feature">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>
+            <strong>间隔复习</strong><span>低分句自动排期重练</span>
+          </div>
+        </div>
       </div>
     </section>
 
     <!-- 学习统计 / 复习 -->
-    <section class="home-section stats-section">
+    <section class="home-section stats-section" id="statsSection">
+      <div class="section-header"><h2 class="section-heading">今天</h2></div>
       <div class="stats-card">
         <div class="stat-block">
           <div class="stat-num" id="statToday">0</div>
@@ -74,9 +96,12 @@
     </section>
 
     <!-- 精选视频库 -->
-    <section class="home-section">
+    <section class="home-section" id="librarySection">
       <div class="section-header">
-        <h2 class="section-heading">精选视频库</h2>
+        <div>
+          <h2 class="section-heading">精选视频</h2>
+          <p class="section-sub">每一支都验证过英文字幕，打开就能练。</p>
+        </div>
         <div class="section-header-right">
           <span class="section-caption">已验证英文字幕</span>
           <span id="librarySummary" class="section-summary">缓存加载中…</span>
@@ -85,12 +110,12 @@
       <!-- 分类标签 -->
       <div class="cat-tabs" id="catTabs">
         <button class="cat-tab active" data-cat="all">全部</button>
-        <button class="cat-tab" data-cat="ted">🎤 TED演讲</button>
-        <button class="cat-tab" data-cat="learn">📖 英语学习</button>
-        <button class="cat-tab" data-cat="life">🌱 生活</button>
-        <button class="cat-tab" data-cat="travel">✈️ 旅行</button>
-        <button class="cat-tab" data-cat="biz">💼 商务</button>
-        <button class="cat-tab" data-cat="sci">🔬 科技</button>
+        <button class="cat-tab" data-cat="ted">TED 演讲</button>
+        <button class="cat-tab" data-cat="learn">英语学习</button>
+        <button class="cat-tab" data-cat="life">生活</button>
+        <button class="cat-tab" data-cat="travel">旅行</button>
+        <button class="cat-tab" data-cat="biz">商务</button>
+        <button class="cat-tab" data-cat="sci">科技</button>
       </div>
       <div id="featuredGrid" class="feat-grid"></div>
     </section>
@@ -98,7 +123,7 @@
     <!-- 收藏夹 -->
     <section id="favSection" class="home-section hidden">
       <div class="section-header">
-        <h2 class="section-heading">❤️ 我的收藏</h2>
+        <h2 class="section-heading">我的收藏</h2>
       </div>
       <div id="favHomeGrid" class="feat-grid"></div>
     </section>
@@ -114,7 +139,7 @@
 
     <!-- 底部信息 -->
     <footer class="home-footer">
-      <span class="footer-logo">🎧 语镜</span>
+      <span class="footer-logo">语镜</span>
       <span class="footer-sep">·</span>
       <span>支持 YouTube & Bilibili</span>
       <span class="footer-sep">·</span>
@@ -138,7 +163,7 @@
             <div class="ring r2"></div>
             <div class="ring r3"></div>
           </div>
-          <div class="left-empty-icon">🎧</div>
+          <div class="left-empty-icon"><span class="brand-mark large"><i></i><i></i><i></i><i></i><i></i></span></div>
           <h1 class="left-empty-title">语镜</h1>
           <p class="left-empty-sub">英语沉浸式跟读练习</p>
           <p class="left-empty-hint">在右侧粘贴 YouTube 链接开始</p>
@@ -215,16 +240,16 @@
         <!-- 快速筛选 -->
         <div id="filterChips" class="filter-chips hidden">
           <button class="chip active" data-filter="all">全部</button>
-          <button class="chip" data-filter="starred">⭐ 收藏</button>
-          <button class="chip" data-filter="unpracticed">📚 未练</button>
-          <button class="chip" data-filter="low">📈 低分</button>
+          <button class="chip" data-filter="starred">收藏</button>
+          <button class="chip" data-filter="unpracticed">未练</button>
+          <button class="chip" data-filter="low">低分</button>
         </div>
 
         <!-- 字幕面板 -->
         <div id="subtitlesPanel" class="subtitles-panel">
           <div id="sentencesList" class="sentences-list">
             <div class="empty-state">
-            <div class="empty-icon">🎧</div>
+            <div class="empty-icon"><span class="brand-mark large"><i></i><i></i><i></i><i></i><i></i></span></div>
               <p>从精选视频开始更稳定</p>
               <p style="font-weight:400;color:var(--label-3);font-size:14px;margin-top:2px">
                 也可以手动粘贴链接尝试解析</p>
@@ -267,7 +292,7 @@
         </div>
 
         <div id="modalEnglish" class="modal-english"></div>
-        <p class="tts-hint" id="ttsHint">💬 点击单词听发音</p>
+        <p class="tts-hint" id="ttsHint">点击单词听发音</p>
         <div id="modalChinese" class="modal-chinese"></div>
 
         <div class="loop-row">
