@@ -193,6 +193,18 @@
             <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
           </div>
           <button id="resumeBtn" class="resume-btn hidden"></button>
+          <button id="ytHelpBtn" class="yt-help-btn hidden">视频区出现 YouTube 登录验证？点这里</button>
+          <div id="ytFallback" class="yt-fallback hidden">
+            <p><strong>这是 YouTube 的机器人验证，不是本站的登录。</strong>
+            在 App 内置浏览器里打开时最容易出现，点它里面的「登录」会跳去 YouTube 首页、回不来，请不要点。</p>
+            <p>正确做法：复制本站链接，到 <strong>Safari 或 Chrome</strong> 里打开；
+            如果还出现，先在那个浏览器里登录一次 YouTube，再回来刷新本站。</p>
+            <div class="yt-fallback-btns">
+              <button id="copySiteBtn" class="btn-voice primary">复制本站链接</button>
+              <button id="openYtBtn" class="btn-voice">在 YouTube 打开视频</button>
+              <button id="reloadPlayerBtn" class="btn-voice">重新加载播放器</button>
+            </div>
+          </div>
         </div>
 
         <!-- 快速筛选 -->

@@ -635,6 +635,7 @@ let subtitleMode = localStorage.getItem('subtitleMode') || 'both'; // both|no-zh
 let compareTimer = null;       // pending A/B compare playback
 let reviewSession = null;      // { items: [...], pos: n } during 复习
 let pendingOpenIndex = null;   // sentence to open once a video finishes loading
+let currentYoutubeId = '';     // for fallback actions (open/reload player)
 
 // Own-voice recording (MediaRecorder) for A/B comparison with the original
 let mediaRecorder = null;
@@ -665,14 +666,29 @@ function esc(str) {
 /* ── YouTube IFrame API ── */
 window.onYouTubeIframeAPIReady = function () {};
 
+function showYtFallback() {
+  document.getElementById('ytFallback')?.classList.remove('hidden');
+}
+function hideYtFallback() {
+  document.getElementById('ytFallback')?.classList.add('hidden');
+}
+
 function initYouTubePlayer(videoId) {
+  currentYoutubeId = videoId;
   if (player) { player.destroy(); player = null; }
   document.getElementById('player').style.display = '';
   document.getElementById('bilibiliPlayer').style.display = 'none';
+  document.getElementById('ytHelpBtn')?.classList.remove('hidden');
 
   player = new YT.Player('player', {
     videoId,
-    playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
+    // youtube-nocookie host + explicit origin: fewer sign-in / bot-check
+    // prompts in embedded players, especially in in-app browsers.
+    host: 'https://www.youtube-nocookie.com',
+    playerVars: {
+      playsinline: 1, rel: 0, modestbranding: 1,
+      enablejsapi: 1, origin: window.location.origin,
+    },
     events: {
       onReady() {
         startSync();
@@ -681,9 +697,10 @@ function initYouTubePlayer(videoId) {
         }
       },
       onStateChange(e) {
-        if (e.data === YT.PlayerState.PLAYING) startSync();
+        if (e.data === YT.PlayerState.PLAYING) { startSync(); hideYtFallback(); }
         else { stopSync(); syncNow(); }
-      }
+      },
+      onError() { showYtFallback(); },
     }
   });
 }
@@ -1883,6 +1900,28 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('weakWords')?.addEventListener('click', e => {
     const chip = e.target.closest('.weak-chip');
     if (chip) speakWord(chip.dataset.word, chip);
+  });
+
+  // YouTube sign-in / bot-check fallback actions
+  document.getElementById('ytHelpBtn')?.addEventListener('click', () => {
+    document.getElementById('ytFallback')?.classList.toggle('hidden');
+  });
+  document.getElementById('copySiteBtn')?.addEventListener('click', async () => {
+    const url = window.location.origin + '/';
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('链接已复制，去 Safari 或 Chrome 粘贴打开');
+    } catch (_) {
+      showToast('复制失败，请手动复制地址栏链接');
+    }
+  });
+  document.getElementById('openYtBtn')?.addEventListener('click', () => {
+    if (currentYoutubeId) {
+      window.open(`https://www.youtube.com/watch?v=${currentYoutubeId}`, '_blank');
+    }
+  });
+  document.getElementById('reloadPlayerBtn')?.addEventListener('click', () => {
+    if (currentYoutubeId) initYouTubePlayer(currentYoutubeId);
   });
 
   // Player: resume from last position

@@ -2086,3 +2086,28 @@ body {
   .resume-btn { color: #4CD964; }
   .feat-progress { color: #4CD964; }
 }
+
+/* ── YouTube sign-in fallback ── */
+.yt-help-btn {
+  width: 100%;
+  padding: 7px;
+  border: none;
+  background: none;
+  color: var(--label-3);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.yt-help-btn:hover { color: var(--blue); }
+.yt-fallback {
+  background: rgba(255,159,10,.10);
+  border: .5px solid rgba(255,159,10,.45);
+  border-radius: var(--r-m);
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--label);
+}
+.yt-fallback p + p { margin-top: 8px; }
+.yt-fallback-btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.yt-fallback-btns .btn-voice { flex: 1 1 auto; }
