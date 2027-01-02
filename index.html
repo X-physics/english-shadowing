@@ -9,6 +9,11 @@
   <title>语镜 · 英语跟读</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2715%27%20fill%3D%27%231d1d1f%27/%3E%3Cdefs%3E%3ClinearGradient%20id%3D%27g%27%20x1%3D%270%27%20x2%3D%271%27%3E%3Cstop%20offset%3D%270%27%20stop-color%3D%27%237d7aff%27/%3E%3Cstop%20offset%3D%27.5%27%20stop-color%3D%27%232997ff%27/%3E%3Cstop%20offset%3D%271%27%20stop-color%3D%27%2332d6a0%27/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg%20fill%3D%27url%28%23g%29%27%3E%3Crect%20x%3D%2713%27%20y%3D%2726%27%20width%3D%275%27%20height%3D%2712%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2722%27%20y%3D%2719%27%20width%3D%275%27%20height%3D%2726%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2731%27%20y%3D%2713%27%20width%3D%275%27%20height%3D%2738%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2740%27%20y%3D%2721%27%20width%3D%275%27%20height%3D%2722%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2749%27%20y%3D%2727%27%20width%3D%275%27%20height%3D%2710%27%20rx%3D%272.5%27/%3E%3C/g%3E%3C/svg%3E" />
   <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2715%27%20fill%3D%27%231d1d1f%27/%3E%3Cdefs%3E%3ClinearGradient%20id%3D%27g%27%20x1%3D%270%27%20x2%3D%271%27%3E%3Cstop%20offset%3D%270%27%20stop-color%3D%27%237d7aff%27/%3E%3Cstop%20offset%3D%27.5%27%20stop-color%3D%27%232997ff%27/%3E%3Cstop%20offset%3D%271%27%20stop-color%3D%27%2332d6a0%27/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg%20fill%3D%27url%28%23g%29%27%3E%3Crect%20x%3D%2713%27%20y%3D%2726%27%20width%3D%275%27%20height%3D%2712%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2722%27%20y%3D%2719%27%20width%3D%275%27%20height%3D%2726%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2731%27%20y%3D%2713%27%20width%3D%275%27%20height%3D%2738%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2740%27%20y%3D%2721%27%20width%3D%275%27%20height%3D%2722%27%20rx%3D%272.5%27/%3E%3Crect%20x%3D%2749%27%20y%3D%2727%27%20width%3D%275%27%20height%3D%2710%27%20rx%3D%272.5%27/%3E%3C/g%3E%3C/svg%3E" />
+  <link rel="manifest" href="/static/manifest.webmanifest" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="语镜" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -71,23 +76,38 @@
     <!-- 学习统计 / 复习 -->
     <section class="home-section stats-section" id="statsSection">
       <div class="section-header"><h2 class="section-heading">今天</h2></div>
+      <div id="continueCard" class="continue-card hidden"></div>
       <div class="stats-card">
-        <div class="stat-block">
-          <div class="stat-num" id="statToday">0</div>
-          <div class="stat-label">今日已练（句）</div>
+        <div class="stat-block stat-ring-block">
+          <div class="goal-ring">
+            <svg viewBox="0 0 84 84">
+              <defs>
+                <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#7d7aff"/>
+                  <stop offset=".5" stop-color="#2997ff"/>
+                  <stop offset="1" stop-color="#32d6a0"/>
+                </linearGradient>
+              </defs>
+              <circle class="ring-track" cx="42" cy="42" r="36"/>
+              <circle class="ring-value" id="goalRingValue" cx="42" cy="42" r="36"/>
+            </svg>
+            <div class="ring-center"><span id="statToday">0</span><small>/ 20</small></div>
+          </div>
+          <div class="stat-label">今日目标</div>
         </div>
         <div class="stat-block">
           <div class="stat-num" id="statStreak">0</div>
-          <div class="stat-label">连续打卡（天）</div>
+          <div class="stat-label">连续打卡</div>
         </div>
         <div class="stat-block">
           <div class="stat-num" id="statDue">0</div>
-          <div class="stat-label">待复习（句）</div>
+          <div class="stat-label">待复习</div>
         </div>
         <div class="stats-action">
           <button id="startReviewBtn" class="hero-btn review-btn" disabled>开始复习</button>
           <p class="review-hint" id="reviewHint">低分句子会自动进入复习队列</p>
         </div>
+        <div class="week-row" id="weekRow"></div>
       </div>
       <div id="weakWordsWrap" class="weak-words-wrap hidden">
         <span class="weak-words-title">常读错的词</span>

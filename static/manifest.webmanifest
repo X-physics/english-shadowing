@@ -1,0 +1,15 @@
+{
+  "name": "语镜 · 英语跟读",
+  "short_name": "语镜",
+  "description": "用影子跟读提升英语口语：逐句精听、录音对比、语音识别评分与间隔复习。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f5f7",
+  "theme_color": "#f5f5f7",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

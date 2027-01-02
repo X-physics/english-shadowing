@@ -292,6 +292,39 @@ function topWeakWords(limit = 12) {
     .slice(0, limit);
 }
 
+/* ── 继续上次练习 ── */
+function renderContinueCard() {
+  const card = document.getElementById('continueCard');
+  if (!card) return;
+  const recent = getRecent();
+  let found = null;
+  for (const v of recent) {
+    const prog = loadProgress(v.video_id);
+    if (prog && prog.lastIndex > 0 && prog.total && prog.lastIndex < prog.total - 1) {
+      found = { v, prog };
+      break;
+    }
+  }
+  if (!found) { card.classList.add('hidden'); card.innerHTML = ''; return; }
+  const { v, prog } = found;
+  const pct = Math.round((prog.lastIndex + 1) / prog.total * 100);
+  card.innerHTML = `
+    <img class="continue-thumb" src="${ytThumb(v.url)}" alt="" loading="lazy"
+         onerror="this.style.opacity=0" />
+    <div class="continue-info">
+      <div class="continue-eyebrow">继续练习</div>
+      <div class="continue-title">${esc(v.title || prog.title || '上次的视频')}</div>
+      <div class="continue-meta">第 ${prog.lastIndex + 1} / ${prog.total} 句 · 已完成 ${pct}%</div>
+      <div class="progress-track continue-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+    </div>
+    <button class="continue-btn" id="continueBtn">继续</button>`;
+  card.classList.remove('hidden');
+  document.getElementById('continueBtn')?.addEventListener('click', () => {
+    pendingOpenIndex = prog.lastIndex;
+    loadFromUrl(v.url);
+  });
+}
+
 /* ── Home stats rendering ── */
 function renderStats() {
   const todayEl = document.getElementById('statToday');
@@ -300,6 +333,28 @@ function renderStats() {
   const due = dueReviewItems().length;
   const total = Object.keys(loadReviewQueue()).length;
   todayEl.textContent = todayCount;
+  const ring = document.getElementById('goalRingValue');
+  if (ring) {
+    const C = 2 * Math.PI * 36;
+    ring.style.strokeDasharray = C;
+    ring.style.strokeDashoffset = C * (1 - Math.min(todayCount / 20, 1));
+  }
+  const weekRow = document.getElementById('weekRow');
+  if (weekRow) {
+    const log = loadJSON(PRACTICE_LOG_KEY, {});
+    const days = ['日', '一', '二', '三', '四', '五', '六'];
+    const cells = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      const n = log[dayKey(d)] || 0;
+      const h = Math.max(6, Math.min(100, n / 20 * 100));
+      cells.push(`<div class="week-cell${i === 0 ? ' today' : ''}">
+        <div class="week-bar-track"><div class="week-bar" style="height:${h}%"></div></div>
+        <span>${i === 0 ? '今' : days[d.getDay()]}</span></div>`);
+    }
+    weekRow.innerHTML = cells.join('');
+  }
+  renderContinueCard();
   document.getElementById('statStreak').textContent = streak;
   document.getElementById('statDue').textContent = due;
   const btn = document.getElementById('startReviewBtn');
@@ -338,6 +393,15 @@ function isMobileLayout() {
   return window.matchMedia('(max-width: 768px)').matches;
 }
 
+function withViewTransition(fn) {
+  if (document.startViewTransition &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.startViewTransition(fn);
+  } else {
+    fn();
+  }
+}
+
 function showHome() {
   // Pause video before leaving player page
   cancelLoop();
@@ -352,25 +416,31 @@ function showHome() {
     } catch (_) {}
   }
 
-  document.getElementById('homePage').classList.remove('hidden');
-  document.getElementById('playerPage').classList.add('hidden');
-  document.getElementById('app').className = 'app home-mode';
+  withViewTransition(() => {
+    document.getElementById('homePage').classList.remove('hidden');
+    document.getElementById('playerPage').classList.add('hidden');
+    document.getElementById('app').className = 'app home-mode';
+  });
   document.body.style.overflow = '';
   renderStats();
   renderHomeGrid();
   renderRecentSection();
   renderFavHomeSection();
+  window.__observeReveals?.();
   loadLibrary().then(() => {
     renderHomeGrid();
     renderRecentSection();
     renderFavHomeSection();
+    window.__observeReveals?.();
   });
 }
 
 function showPlayer(pushHistory = false) {
-  document.getElementById('homePage').classList.add('hidden');
-  document.getElementById('playerPage').classList.remove('hidden');
-  document.getElementById('app').className = 'app player-mode';
+  withViewTransition(() => {
+    document.getElementById('homePage').classList.add('hidden');
+    document.getElementById('playerPage').classList.remove('hidden');
+    document.getElementById('app').className = 'app player-mode';
+  });
   document.body.style.overflow = isMobileLayout() ? '' : 'hidden';
   if (pushHistory) {
     history.pushState({ page: 'player' }, '', '#study');
@@ -1825,16 +1895,17 @@ function showResult(userText) {
     : 0;
 
   const scoreEl = document.getElementById('scoreText');
-  if (score >= 80) {
-    scoreEl.className = 'score-text good';
-    scoreEl.textContent = `${score} 分 · 太棒了`;
-  } else if (score >= 55) {
-    scoreEl.className = 'score-text ok';
-    scoreEl.textContent = `${score} 分 · 不错，继续`;
-  } else {
-    scoreEl.className = 'score-text poor';
-    scoreEl.textContent = `${score} 分 · 再练练`;
-  }
+  const verdict = score >= 80 ? '太棒了' : score >= 55 ? '不错，继续' : '再练练';
+  scoreEl.className = 'score-text ' + (score >= 80 ? 'good' : score >= 55 ? 'ok' : 'poor');
+  if (navigator.vibrate) navigator.vibrate(score >= 80 ? [12, 40, 12] : 12);
+  const t0 = performance.now();
+  const tick = now => {
+    const k = Math.min((now - t0) / 650, 1);
+    const shown = Math.round(score * (1 - Math.pow(1 - k, 3)));
+    scoreEl.textContent = `${shown} 分 · ${verdict}`;
+    if (k < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 
   // Detail line: what went wrong + speaking-rate comparison.
   const detail = [`读对 ${correct}/${targetWords.length}`];
@@ -1890,6 +1961,28 @@ function setSpeed(rate) {
 
 /* ── DOM ready ── */
 document.addEventListener('DOMContentLoaded', () => {
+
+  // ── PWA: installable + offline shell ──
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/static/sw.js').catch(() => {});
+  }
+
+  // ── Reveal-on-scroll for home sections ──
+  const revealIO = ('IntersectionObserver' in window)
+    ? new IntersectionObserver(entries => {
+        entries.forEach(e => {
+          if (e.isIntersecting) { e.target.classList.add('revealed'); revealIO.unobserve(e.target); }
+        });
+      }, { threshold: 0.08 })
+    : null;
+  window.__observeReveals = () => {
+    document.querySelectorAll('.home-section, .feat-card, .hero-feature').forEach(el => {
+      if (!el.classList.contains('reveal')) {
+        el.classList.add('reveal');
+        if (revealIO) revealIO.observe(el); else el.classList.add('revealed');
+      }
+    });
+  };
 
   // ── Page init: start on home ──
   history.replaceState({ page: 'home' }, '', location.pathname);

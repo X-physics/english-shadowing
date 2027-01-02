@@ -947,6 +947,67 @@ def _fetch_yt_raw(video_id):
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
+# ── PWA icons, generated server-side (no binary assets in the repo) ──
+_icon_cache = {}
+
+def _icon_png(size):
+    """Draw the 语镜 waveform mark as a PNG with a tiny pure-python encoder."""
+    if size in _icon_cache:
+        return _icon_cache[size]
+    import struct, zlib
+    bg = (29, 29, 31)
+    stops = [(125, 122, 255), (41, 151, 255), (50, 214, 160)]
+    def grad(t):
+        if t < 0.5:
+            a, b, k = stops[0], stops[1], t * 2
+        else:
+            a, b, k = stops[1], stops[2], (t - 0.5) * 2
+        return tuple(round(a[i] + (b[i] - a[i]) * k) for i in range(3))
+    heights = [0.32, 0.58, 0.86, 0.5, 0.28]     # fraction of icon height
+    bar_w = size * 0.078
+    gap = size * 0.062
+    total_w = bar_w * 5 + gap * 4
+    x0 = (size - total_w) / 2
+    rows = []
+    for y in range(size):
+        row = bytearray()
+        for x in range(size):
+            color = bg
+            for i, h in enumerate(heights):
+                bx = x0 + i * (bar_w + gap)
+                bh = size * h
+                by = (size - bh) / 2
+                if bx <= x < bx + bar_w and by <= y < by + bh:
+                    # rounded caps
+                    r = bar_w / 2
+                    cx = bx + r
+                    cy = min(max(y, by + r), by + bh - r)
+                    if (x - cx) ** 2 + (y - cy) ** 2 <= r * r + r:
+                        color = grad(i / 4)
+                    break
+            row += bytes(color)
+        rows.append(b'\x00' + bytes(row))
+    raw = b''.join(rows)
+    def chunk(tag, data):
+        c = struct.pack('>I', len(data)) + tag + data
+        return c + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+    png = (b'\x89PNG\r\n\x1a\n'
+           + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0))
+           + chunk(b'IDAT', zlib.compress(raw, 9))
+           + chunk(b'IEND', b''))
+    _icon_cache[size] = png
+    return png
+
+
+@app.route('/icon-<int:size>.png')
+def pwa_icon(size):
+    if size not in (192, 512):
+        return ('not found', 404)
+    from flask import Response
+    return Response(_icon_png(size), mimetype='image/png',
+                    headers={'Cache-Control': 'public, max-age=604800'})
+
+
 @app.route('/')
 def index():
     return send_from_directory(BASE_DIR, 'index.html')
