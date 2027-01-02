@@ -187,38 +187,90 @@ def chunk_transcript_payload(payload, max_words=18):
 
 
 def merge_segments(raw):
+    """Merge caption segments into shadowing sentences with real timing.
+
+    Timing comes from a word-level timeline interpolated inside each
+    caption segment, NOT from splitting the buffer duration by character
+    count. Proportional splitting breaks whenever speech is not uniform:
+    e.g. a "(Laughter)" segment plus a pause before the sentence starts
+    made the first chunk end right after "There have been".
+    """
     merged = []
+    buf = []          # list of (start, duration, text) caption segments
     buf_text = ''
-    buf_start = 0.0
-    buf_end = 0.0
+
+    def word_timeline():
+        """[(word, start, end)] for the buffered segments."""
+        words = []
+        last_start = 0.0
+        for seg_start, seg_dur, seg_text in buf:
+            seg_words = seg_text.split()
+            n = len(seg_words)
+            for i, w in enumerate(seg_words):
+                ws = seg_start + seg_dur * i / n
+                we = seg_start + seg_dur * (i + 1) / n
+                # Auto-captions can overlap; keep the timeline monotonic
+                # so chunk starts never go backwards.
+                ws = max(ws, last_start)
+                we = max(we, ws + 0.05)
+                last_start = ws
+                words.append((w, ws, we))
+        return words
 
     def flush():
-        nonlocal buf_text
+        nonlocal buf, buf_text
         if not buf_text:
+            buf = []
             return
         sentences = []
         for sentence in split_into_sentences(buf_text):
             sentences.extend(split_long_sentence(sentence))
         if not sentences:
             sentences = [buf_text.strip()]
-        total_chars = sum(len(s) for s in sentences)
-        total_dur = buf_end - buf_start
-        t = buf_start
-        for s in sentences:
-            frac = len(s) / total_chars if total_chars > 0 else 1.0
-            dur = total_dur * frac
-            merged.append({'start': round(t, 2), 'duration': round(max(dur, 0.5), 2), 'text': s})
-            t += dur
+        timeline = word_timeline()
+        counts = [len(s.split()) for s in sentences]
+        if sum(counts) == len(timeline) and timeline:
+            pos = 0
+            for s, count in zip(sentences, counts):
+                chunk_words = timeline[pos:pos + count]
+                pos += count
+                # Skip leading stage directions like "(Laughter)" for the
+                # start time: shadowing should begin at the speech, not
+                # sit through seconds of laughter/pause first.
+                first = 0
+                while first < len(chunk_words) - 1 and re.fullmatch(
+                        r'\([^)]*\)', chunk_words[first][0]):
+                    first += 1
+                start_t = chunk_words[first][1]
+                end_t = chunk_words[-1][2]
+                merged.append({
+                    'start': round(start_t, 2),
+                    'duration': round(max(end_t - start_t, 0.5), 2),
+                    'text': s,
+                })
+        else:
+            # Word counts diverged (exotic punctuation): fall back to the
+            # old proportional split rather than dropping the sentence.
+            buf_start = buf[0][0]
+            buf_end = buf[-1][0] + buf[-1][1]
+            total_chars = sum(len(s) for s in sentences)
+            t = buf_start
+            for s in sentences:
+                frac = len(s) / total_chars if total_chars > 0 else 1.0
+                dur = (buf_end - buf_start) * frac
+                merged.append({'start': round(t, 2),
+                               'duration': round(max(dur, 0.5), 2), 'text': s})
+                t += dur
+        buf = []
         buf_text = ''
 
     for i, item in enumerate(raw):
         text = item['text'].replace('\n', ' ').strip()
         if not text:
             continue
-        if not buf_text:
-            buf_start = item['start']
-        buf_end = item['start'] + item['duration']
+        buf.append((float(item['start']), float(item['duration']), text))
         buf_text = (buf_text + ' ' + text).strip() if buf_text else text
+        buf_end = buf[-1][0] + buf[-1][1]
         ends_sentence = buf_text[-1] in '.!?。！？'
         too_long = len(buf_text) > 300
         gap = raw[i + 1]['start'] - buf_end if i + 1 < len(raw) else 999
@@ -227,6 +279,15 @@ def merge_segments(raw):
             flush()
 
     flush()
+    # Overlapping auto-captions can still make a later buffer start before
+    # the previous sentence; clamp starts to be non-decreasing.
+    last_start = 0.0
+    for entry in merged:
+        if entry['start'] < last_start:
+            end_t = entry['start'] + entry['duration']
+            entry['start'] = round(last_start, 2)
+            entry['duration'] = round(max(end_t - last_start, 0.5), 2)
+        last_start = entry['start']
     return merged
 
 

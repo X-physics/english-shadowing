@@ -80,6 +80,31 @@ class TestChunking(unittest.TestCase):
         self.assertEqual(starts, sorted(starts))
 
 
+class TestMergeSegmentsTiming(unittest.TestCase):
+    def test_laughter_pause_does_not_truncate_chunk(self):
+        # Regression: proportional timing ended this chunk after
+        # "There have been" because laughter + pause ate its share.
+        raw = [
+            {"text": "(Laughter)", "start": 37.27, "duration": 3.91},
+            {"text": "There have been three themes running through the conference,",
+             "start": 43.1, "duration": 3.57},
+            {"text": "which are relevant to what I want to talk about.",
+             "start": 46.69, "duration": 2.29},
+        ]
+        out = app.merge_segments(raw)
+        self.assertEqual(len(out), 2)
+        # Starts at the speech (not the laughter), ends at "conference,".
+        self.assertAlmostEqual(out[0]["start"], 43.1, delta=0.05)
+        self.assertAlmostEqual(out[0]["start"] + out[0]["duration"], 46.67, delta=0.05)
+        self.assertAlmostEqual(out[1]["start"], 46.69, delta=0.05)
+
+    def test_two_sentences_one_segment(self):
+        raw = [{"text": "Good morning. How are you?", "start": 27.1, "duration": 2.57}]
+        out = app.merge_segments(raw)
+        self.assertEqual([o["text"] for o in out], ["Good morning.", "How are you?"])
+        self.assertLess(out[0]["start"] + out[0]["duration"], out[1]["start"] + 0.01)
+
+
 class TestLibraryStats(unittest.TestCase):
     def test_cached_featured_videos_have_stats(self):
         items = app.build_library_items()

@@ -1257,10 +1257,12 @@ function seekAndPlay(start, duration, text) {
   // cut the sentence in half, 1.5x would run into the next sentence),
   // and seek/buffering latency makes wall-clock timing drift anyway.
   if (!player || !player.seekTo) return;
-  player.seekTo(start, true);
+  // Small lead-in/tail padding: caption timings are approximate, and
+  // clipping the first/last syllable hurts more than a breath of pause.
+  player.seekTo(Math.max(0, start - 0.08), true);
   player.playVideo();
   if (duration > 0) {
-    const end = start + duration;
+    const end = start + duration + 0.35;
     const startedAt = Date.now();
     const safetyMs = (duration / currentRate + 8) * 1000;
     segmentTimer = setInterval(() => {
