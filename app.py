@@ -14,10 +14,11 @@ os.makedirs(CACHE_DIR, exist_ok=True)
 # ── URL parsers ──────────────────────────────────────────────────────────────
 
 def extract_youtube_id(url):
-    url = url.strip()
+    """Extract a YouTube video id from watch/shorts/live/embed/youtu.be
+    links, a bare id, or share text that contains one of those links."""
+    url = (url or '').strip()
     patterns = [
-        r'(?:youtube\.com\/watch\?v=|youtu\.be\/)([^&\n?#\s]+)',
-        r'youtube\.com\/embed\/([^&\n?#\s]+)',
+        r'(?:youtube\.com\/(?:watch\?[^\s]*?v=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})',
         r'^([a-zA-Z0-9_-]{11})$',
     ]
     for pattern in patterns:
@@ -28,17 +29,23 @@ def extract_youtube_id(url):
 
 
 def extract_bilibili_id(url):
-    """Extract BV number from a Bilibili URL."""
-    url = url.strip()
-    patterns = [
-        r'bilibili\.com/video/(BV[a-zA-Z0-9]+)',
-        r'^(BV[a-zA-Z0-9]+)$',
-    ]
-    for pattern in patterns:
-        match = re.search(pattern, url)
-        if match:
-            return match.group(1)
-    return None
+    """Extract BV number from a Bilibili URL or share text containing one."""
+    match = re.search(r'(BV[0-9A-Za-z]{10})', (url or '').strip())
+    return match.group(1) if match else None
+
+
+def resolve_bilibili_short_link(url):
+    """Resolve a b23.tv short link to a BV number (None if it fails)."""
+    match = re.search(r'https?://b23\.tv/[^\s]+', url or '')
+    if not match:
+        return None
+    try:
+        import requests as req
+        resp = req.get(match.group(0), timeout=10, allow_redirects=True,
+                       headers={'User-Agent': 'Mozilla/5.0'})
+        return extract_bilibili_id(resp.url)
+    except Exception:
+        return None
 
 
 def _cache_path(platform, video_id):
@@ -95,6 +102,75 @@ def split_into_sentences(text):
     return [p.strip() for p in parts if p.strip()]
 
 
+def split_long_sentence(text, max_words=18):
+    """Split an over-long sentence into shadowing-sized chunks.
+
+    Prefers clause boundaries (commas/semicolons/dashes); falls back to a
+    plain word-count split. Chunks aim for <= max_words words so a learner
+    can actually repeat one chunk in a single breath.
+    """
+    text = (text or '').strip()
+    words = text.split()
+    if len(words) <= max_words:
+        return [text] if text else []
+
+    clauses = [c.strip() for c in re.split(r'(?<=[,;:—–])\s+', text) if c.strip()]
+    chunks, current = [], ''
+    for clause in clauses:
+        candidate = f'{current} {clause}'.strip()
+        if current and len(candidate.split()) > max_words:
+            chunks.append(current)
+            current = clause
+        else:
+            current = candidate
+        # A single clause can still be too long: hard-split by words.
+        while len(current.split()) > max_words:
+            head = current.split()[:max_words]
+            chunks.append(' '.join(head))
+            current = ' '.join(current.split()[max_words:])
+    if current:
+        # Avoid a tiny orphan tail: fold it into the previous chunk.
+        if chunks and len(current.split()) < 4 and len(chunks[-1].split()) + len(current.split()) <= max_words:
+            chunks[-1] = f'{chunks[-1]} {current}'
+        else:
+            chunks.append(current)
+    return chunks
+
+
+def chunk_transcript_payload(payload, max_words=18):
+    """Chunk over-long sentences in a (possibly cached) transcript payload.
+
+    Keeps the full Chinese translation on every chunk so context is never
+    lost mid-sentence; start/duration are split by word count.
+    """
+    transcript = (payload or {}).get('transcript') or []
+    chunked = []
+    for entry in transcript:
+        english = (entry.get('english') or '').strip()
+        words = english.split()
+        duration = float(entry.get('duration') or 0)
+        if len(words) <= max_words and not (duration > 9 and len(words) > 12):
+            chunked.append(entry)
+            continue
+        chunks = split_long_sentence(english, max_words=max_words)
+        if len(chunks) <= 1:
+            chunked.append(entry)
+            continue
+        total_words = sum(len(c.split()) for c in chunks) or 1
+        t = float(entry.get('start') or 0)
+        for chunk in chunks:
+            frac = len(chunk.split()) / total_words
+            dur = max(duration * frac, 0.5)
+            chunked.append({
+                **entry,
+                'start': round(t, 2),
+                'duration': round(dur, 2),
+                'english': chunk,
+            })
+            t += dur
+    return {**payload, 'transcript': chunked}
+
+
 def merge_segments(raw):
     merged = []
     buf_text = ''
@@ -105,7 +181,9 @@ def merge_segments(raw):
         nonlocal buf_text
         if not buf_text:
             return
-        sentences = split_into_sentences(buf_text)
+        sentences = []
+        for sentence in split_into_sentences(buf_text):
+            sentences.extend(split_long_sentence(sentence))
         if not sentences:
             sentences = [buf_text.strip()]
         total_chars = sum(len(s) for s in sentences)
@@ -859,6 +937,7 @@ def precache_library():
                 effective_lang = normalize_lang_code(source_lang)
                 if effective_lang != 'en' or not is_english_text(raw_texts):
                     raise Exception('未获取到英文字幕')
+                chinese_texts = translate_texts(raw_texts, source='en', target='zh-CN')
                 payload = {
                     'platform': 'youtube',
                     'video_id': video_id,
@@ -869,9 +948,9 @@ def precache_library():
                             'start': round(entry['start'], 2),
                             'duration': round(entry['duration'], 2),
                             'english': entry['text'],
-                            'chinese': translate_texts([entry['text']], source='en', target='zh-CN')[0],
+                            'chinese': chinese_texts[idx],
                         }
-                        for entry in merged
+                        for idx, entry in enumerate(merged)
                     ],
                 }
             save_cached_transcript(platform, video_id, payload)
@@ -893,11 +972,11 @@ def get_transcript():
         return jsonify({'error': '请提供视频链接'}), 400
 
     # ── Bilibili ──────────────────────────────────────────
-    bvid = extract_bilibili_id(url)
+    bvid = extract_bilibili_id(url) or resolve_bilibili_short_link(url)
     if bvid:
         cached = load_cached_transcript('bilibili', bvid)
         if cached:
-            return jsonify(cached)
+            return jsonify(chunk_transcript_payload(cached))
         try:
             segments, source_lang, video_title = get_bilibili_transcript(bvid)
             merged = merge_segments(segments)
@@ -943,7 +1022,7 @@ def get_transcript():
 
     cached = load_cached_transcript('youtube', video_id)
     if cached:
-        return jsonify(cached)
+        return jsonify(chunk_transcript_payload(cached))
 
     try:
         raw_list, source_lang, api_title = _fetch_yt_raw(video_id)

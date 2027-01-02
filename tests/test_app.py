@@ -1,0 +1,84 @@
+"""Unit tests for URL parsing and sentence chunking.
+
+Run with:  python -m unittest discover -s tests
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import app  # noqa: E402
+
+
+class TestExtractYoutubeId(unittest.TestCase):
+    def test_watch_url(self):
+        self.assertEqual(
+            app.extract_youtube_id("https://www.youtube.com/watch?v=abcdefghijk&t=3"),
+            "abcdefghijk")
+
+    def test_shorts_and_live(self):
+        self.assertEqual(
+            app.extract_youtube_id("https://www.youtube.com/shorts/abcdefghijk"),
+            "abcdefghijk")
+        self.assertEqual(
+            app.extract_youtube_id("https://www.youtube.com/live/abcdefghijk"),
+            "abcdefghijk")
+
+    def test_youtu_be_and_share_text(self):
+        self.assertEqual(
+            app.extract_youtube_id("看看这个 https://youtu.be/abcdefghijk?t=3 好"),
+            "abcdefghijk")
+
+    def test_bare_id_and_garbage(self):
+        self.assertEqual(app.extract_youtube_id("abcdefghijk"), "abcdefghijk")
+        self.assertIsNone(app.extract_youtube_id("https://example.com/watch?v=abcdefghijk"))
+        self.assertIsNone(app.extract_youtube_id(""))
+
+
+class TestExtractBilibiliId(unittest.TestCase):
+    def test_url_and_share_text(self):
+        self.assertEqual(
+            app.extract_bilibili_id("https://www.bilibili.com/video/BV1xx411c7mD"),
+            "BV1xx411c7mD")
+        self.assertEqual(
+            app.extract_bilibili_id("【标题】 BV1xx411c7mD 点击观看"),
+            "BV1xx411c7mD")
+
+    def test_garbage(self):
+        self.assertIsNone(app.extract_bilibili_id("https://example.com/"))
+
+
+class TestChunking(unittest.TestCase):
+    LONG = ("When we look at the way people actually learn a language, "
+            "we find that listening and repeating in small pieces, "
+            "day after day, matters far more than memorizing long lists of words.")
+
+    def test_short_sentence_untouched(self):
+        self.assertEqual(app.split_long_sentence("Short sentence here."),
+                         ["Short sentence here."])
+
+    def test_long_sentence_chunked_by_clause(self):
+        chunks = app.split_long_sentence(self.LONG)
+        self.assertGreaterEqual(len(chunks), 2)
+        for chunk in chunks:
+            self.assertLessEqual(len(chunk.split()), 18)
+        # No words lost or duplicated.
+        self.assertEqual(" ".join(chunks).split(), self.LONG.split())
+
+    def test_payload_chunking_preserves_timing_and_translation(self):
+        payload = {"transcript": [
+            {"start": 10, "duration": 12, "english": self.LONG, "chinese": "中文"},
+            {"start": 30, "duration": 3, "english": "Short one.", "chinese": "短句"},
+        ]}
+        out = app.chunk_transcript_payload(payload)["transcript"]
+        self.assertEqual(out[-1]["english"], "Short one.")
+        chunked = out[:-1]
+        self.assertTrue(all(e["chinese"] == "中文" for e in chunked))
+        self.assertAlmostEqual(sum(e["duration"] for e in chunked), 12, delta=0.6)
+        starts = [e["start"] for e in chunked]
+        self.assertEqual(starts, sorted(starts))
+
+
+if __name__ == "__main__":
+    unittest.main()

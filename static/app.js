@@ -86,6 +86,7 @@ function isMobileLayout() {
 
 function showHome() {
   // Pause video before leaving player page
+  cancelLoop();
   clearSegmentTimer();
   stopSync();
   if (platform === 'youtube' && player && player.pauseVideo) {
@@ -293,7 +294,16 @@ function renderFavHomeSection() {
 }
 
 /* ── Load video from a URL (shared between home & player) ── */
+function cleanUrlInput(raw) {
+  // Accept share text like "【标题】 https://b23.tv/xxxx 点击观看":
+  // keep just the first link (or the raw text, e.g. a bare BV/video id).
+  const text = (raw || '').trim();
+  const match = text.match(/https?:\/\/[^\s，。；、）)】]+/);
+  return match ? match[0] : text;
+}
+
 function loadFromUrl(url) {
+  url = cleanUrlInput(url);
   if (!url) return;
   document.getElementById('videoUrl').value = url;
   showPlayer(true);
@@ -301,7 +311,7 @@ function loadFromUrl(url) {
 }
 
 function ytThumb(url) {
-  const m = url.match(/(?:v=|youtu\.be\/)([^&?#\s]{11})/);
+  const m = (url || '').match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([A-Za-z0-9_-]{11})/);
   return m ? `https://img.youtube.com/vi/${m[1]}/mqdefault.jpg` : '';
 }
 
@@ -353,6 +363,20 @@ let autoAdvanceTimer = null;
 let autoAdvanceInterval = null;
 let starredSentences = {};     // { sentenceIdx: true } — persisted per video
 let activeFilterChip = 'all';  // 'all' | 'starred' | 'unpracticed' | 'low'
+let currentRate = 1;           // playback speed, kept in sync by setSpeed()
+let loopTimer = null;          // pending "play next loop" timeout
+let loopToken = 0;             // increments to cancel stale loop chains
+let subtitleMode = localStorage.getItem('subtitleMode') || 'both'; // both|no-zh|no-en|blind
+let compareTimer = null;       // pending A/B compare playback
+
+// Own-voice recording (MediaRecorder) for A/B comparison with the original
+let mediaRecorder = null;
+let recordedChunks = [];
+let myVoiceUrl = '';
+let ownVoiceStream = null;     // set only when not sharing the meter stream
+let recordingStartedAt = 0;
+let lastRecordingSeconds = 0;
+let hadOwnRecording = false;
 
 // Audio level meter
 let meterStream = null;
@@ -484,6 +508,8 @@ async function loadVideo() {
     // Show control bar and reset speed to 1x
     document.getElementById('controlBar').classList.remove('hidden');
     document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b.dataset.rate === '1'));
+    currentRate = 1;
+    cancelLoop();
     if (player && player.setPlaybackRate) player.setPlaybackRate(1);
     updateProgress();
 
@@ -546,10 +572,24 @@ function showSkeletons(listEl) {
 function filterCards() { applyFilters(); }
 
 /* ── Play sentence N times ── */
+function cancelLoop() {
+  loopToken++;
+  if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
+  if (compareTimer) { clearTimeout(compareTimer); compareTimer = null; }
+}
+
 function playNTimes(n, start, duration, onDone) {
-  if (n <= 0) { if (onDone) onDone(); return; }
-  seekAndPlay(start, duration);
-  setTimeout(() => playNTimes(n - 1, start, duration, onDone), (duration + 0.6) * 1000);
+  cancelLoop();
+  const token = loopToken;
+  const step = (remaining) => {
+    if (token !== loopToken) return;               // superseded / cancelled
+    if (remaining <= 0) { if (onDone) onDone(); return; }
+    seekAndPlay(start, duration);
+    // Wall-clock time for one pass depends on the playback rate.
+    const passMs = (duration / currentRate + 0.6) * 1000;
+    loopTimer = setTimeout(() => step(remaining - 1), passMs);
+  };
+  step(n);
 }
 
 /* ── Auto-advance after scoring ── */
@@ -806,7 +846,11 @@ function renderCards(listEl) {
   hint.textContent = '⌨️ 空格播放/暂停 · ← → 切换句子 · S 跟读';
   listEl.appendChild(hint);
 
-  // Event delegation for card buttons
+  // Event delegation for card buttons — bind ONCE. renderCards runs on
+  // every video load; re-binding would stack listeners so one tap on the
+  // star button toggles it several times and looks broken.
+  if (listEl.dataset.delegated) return;
+  listEl.dataset.delegated = '1';
   listEl.addEventListener('click', e => {
     const listenBtn = e.target.closest('.btn-card-listen');
     const shadowBtn = e.target.closest('.btn-card-shadow');
@@ -828,7 +872,13 @@ function jumpToSentence(idx) {
 
 /* Cancel any pending single-sentence timer */
 function clearSegmentTimer() {
-  if (segmentTimer) { clearTimeout(segmentTimer); segmentTimer = null; }
+  // segmentTimer may be a timeout (Bilibili) or an interval (YouTube);
+  // clearing both ways is safe since browsers share one timer pool.
+  if (segmentTimer) {
+    clearTimeout(segmentTimer);
+    clearInterval(segmentTimer);
+    segmentTimer = null;
+  }
 }
 
 /**
@@ -842,11 +892,8 @@ function seekAndPlay(start, duration) {
     // Reload iframe with new timestamp + autoplay
     const iframe = document.getElementById('bilibiliPlayer');
     iframe.src = bilibiliEmbedUrl(bilibiliVideoId, start, true);
-    // Bilibili can't be paused via JS cross-origin reliably;
-    // show a visual overlay after the sentence duration instead.
     if (duration > 0) {
       segmentTimer = setTimeout(() => {
-        // Try postMessage pause (works on some player versions)
         try {
           iframe.contentWindow.postMessage(
             JSON.stringify({ type: 'pause' }), '*'
@@ -858,15 +905,29 @@ function seekAndPlay(start, duration) {
     return;
   }
 
-  // YouTube
+  // YouTube: poll the player's clock and pause at the sentence end.
+  // A fixed setTimeout(duration) breaks at any speed != 1x (0.5x would
+  // cut the sentence in half, 1.5x would run into the next sentence),
+  // and seek/buffering latency makes wall-clock timing drift anyway.
   if (!player || !player.seekTo) return;
   player.seekTo(start, true);
   player.playVideo();
   if (duration > 0) {
-    segmentTimer = setTimeout(() => {
-      player.pauseVideo();
-      segmentTimer = null;
-    }, duration * 1000);
+    const end = start + duration;
+    const startedAt = Date.now();
+    const safetyMs = (duration / currentRate + 8) * 1000;
+    segmentTimer = setInterval(() => {
+      if (!player || !player.getCurrentTime) { clearSegmentTimer(); return; }
+      const t = player.getCurrentTime();
+      const elapsed = Date.now() - startedAt;
+      // Ignore the first moments: currentTime may still show the
+      // pre-seek position, which could already be past `end`.
+      const reachedEnd = elapsed > 500 && t >= start - 0.5 && t >= end - 0.05;
+      if (reachedEnd || elapsed > safetyMs) {
+        player.pauseVideo();
+        clearSegmentTimer();
+      }
+    }, 100);
   }
 }
 
@@ -918,17 +979,52 @@ function openShadow(idx) {
 
   updateSentencePos(idx);
   cancelAutoAdvance();
+  resetMyVoice();
+  applySubtitleMode();
   overlay.classList.add('open');
   playNTimes(loopCount, shadowTarget.start, shadowTarget.duration);
 }
 
 function closeShadow() {
   cancelAutoAdvance();
+  cancelLoop();
   const overlay = document.getElementById('shadowModal');
   overlay.classList.remove('open', 'desktop-modal');
   overlay.style.cssText = '';
-  stopRecording();
+  // Discard any in-flight recording instead of scoring into a closed modal.
+  recordingActive = false;
+  clearRecordTimers();
+  killRecognition();
+  stopOwnVoiceRecording(true);
+  stopMeter();
+  isRecording = false;
+  resetRecordBtn();
   shadowTarget = null;
+}
+
+/* ── Subtitle display modes: 双语 / 遮中文 / 遮英文 / 盲跟 ── */
+function applySubtitleMode() {
+  const en = document.getElementById('modalEnglish');
+  const zh = document.getElementById('modalChinese');
+  const hint = document.getElementById('ttsHint');
+  if (!en || !zh) return;
+  en.classList.toggle('sub-hidden', subtitleMode === 'no-en' || subtitleMode === 'blind');
+  zh.classList.toggle('sub-hidden', subtitleMode === 'no-zh' || subtitleMode === 'blind');
+  en.classList.remove('peeked');
+  zh.classList.remove('peeked');
+  document.querySelectorAll('.submode-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.submode === subtitleMode));
+  if (hint) {
+    hint.textContent = subtitleMode === 'both'
+      ? '💬 点击单词听发音'
+      : '👀 先盲跟，卡住时点击模糊处偷看一眼';
+  }
+}
+
+function setSubtitleMode(mode) {
+  subtitleMode = mode;
+  try { localStorage.setItem('subtitleMode', mode); } catch (_) {}
+  applySubtitleMode();
 }
 
 function listenAgain() {
@@ -970,15 +1066,119 @@ function clearRecordTimers() {
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
 }
 
+/* ── Own-voice recording for A/B comparison ──
+   Runs alongside speech recognition when available, and is the fallback
+   on browsers without it (e.g. iPhone Safari): record, then compare
+   against the original and self-assess. */
+async function startOwnVoiceRecording() {
+  resetMyVoice();
+  if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia) return;
+  try {
+    let stream = meterStream;
+    if (!stream || !stream.active) {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      ownVoiceStream = stream;
+    }
+    recordedChunks = [];
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = e => {
+      if (e.data && e.data.size) recordedChunks.push(e.data);
+    };
+    mediaRecorder.onstop = () => {
+      if (ownVoiceStream) {
+        ownVoiceStream.getTracks().forEach(t => t.stop());
+        ownVoiceStream = null;
+      }
+      if (recordedChunks.length) {
+        myVoiceUrl = URL.createObjectURL(
+          new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' }));
+        showVoiceCompare();
+      }
+      mediaRecorder = null;
+    };
+    mediaRecorder.start();
+    hadOwnRecording = true;
+  } catch (_) {
+    mediaRecorder = null;   // degrade to recognition-only
+  }
+}
+
+function stopOwnVoiceRecording(discard = false) {
+  if (recordingStartedAt) {
+    lastRecordingSeconds = (Date.now() - recordingStartedAt) / 1000;
+    recordingStartedAt = 0;
+  }
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    if (discard) {
+      mediaRecorder.ondataavailable = null;
+      mediaRecorder.onstop = () => {
+        if (ownVoiceStream) {
+          ownVoiceStream.getTracks().forEach(t => t.stop());
+          ownVoiceStream = null;
+        }
+        mediaRecorder = null;
+      };
+    }
+    try { mediaRecorder.stop(); } catch (_) {}
+  }
+}
+
+function resetMyVoice() {
+  if (myVoiceUrl) { URL.revokeObjectURL(myVoiceUrl); myVoiceUrl = ''; }
+  hadOwnRecording = false;
+  lastRecordingSeconds = 0;
+  const box = document.getElementById('voiceCompare');
+  if (box) box.classList.add('hidden');
+  const audio = document.getElementById('myVoiceAudio');
+  if (audio) { audio.pause(); audio.removeAttribute('src'); }
+}
+
+function showVoiceCompare() {
+  if (!myVoiceUrl) return;
+  const box = document.getElementById('voiceCompare');
+  const audio = document.getElementById('myVoiceAudio');
+  if (!box || !audio) return;
+  if (audio.src !== myVoiceUrl) audio.src = myVoiceUrl;
+  box.classList.remove('hidden');
+}
+
+function showRecordingOnlyResult() {
+  const scoreEl = document.getElementById('scoreText');
+  scoreEl.className = 'score-text ok';
+  scoreEl.textContent = '🎧 录好了';
+  document.getElementById('scoreDetail').textContent =
+    '此浏览器不支持语音识别评分，听听原音和你的录音，差距最明显的地方就是下一次的重点。';
+  document.getElementById('wordComp').innerHTML = '';
+  document.getElementById('userSaid').textContent = '';
+  document.getElementById('resultBox').classList.remove('hidden');
+  document.getElementById('recordStatus').textContent = '';
+  showVoiceCompare();
+}
+
+function playMine() {
+  const audio = document.getElementById('myVoiceAudio');
+  if (audio && myVoiceUrl) { audio.currentTime = 0; audio.play().catch(() => {}); }
+}
+
+function playCompare() {
+  if (!shadowTarget) return;
+  cancelLoop();
+  playNTimes(1, shadowTarget.start, shadowTarget.duration);
+  const waitMs = (shadowTarget.duration / currentRate + 0.5) * 1000;
+  compareTimer = setTimeout(playMine, waitMs);
+}
+
 function toggleRecord() {
   if (isRecording) { stopRecording(); return; }
 
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    document.getElementById('recordStatus').textContent = '您的浏览器不支持语音识别，请使用 Chrome 浏览器';
+  const canRecord = !!window.MediaRecorder && !!navigator.mediaDevices?.getUserMedia;
+  if (!SR && !canRecord) {
+    document.getElementById('recordStatus').textContent =
+      '您的浏览器不支持录音和语音识别，请使用 Chrome 或新版 Safari';
     return;
   }
-  srClass = SR;
+  srClass = SR || null;   // null = record-only mode (compare & self-assess)
 
   const btn    = document.getElementById('recordBtn');
   const status = document.getElementById('recordStatus');
@@ -989,6 +1189,7 @@ function toggleRecord() {
   accumulatedText = '';
 
   // Pause video so it doesn't feed into the mic
+  cancelLoop();
   clearSegmentTimer();
   if (platform === 'bilibili') {
     try {
@@ -1011,6 +1212,8 @@ function toggleRecord() {
     } else {
       clearInterval(cd);
       btn.disabled = false;
+      // Modal may have been closed during the countdown.
+      if (!shadowTarget || !document.getElementById('shadowModal').classList.contains('open')) return;
       recordingActive = true;          // set BEFORE spawning
 
       // Auto-stop after MAX_RECORD_SECONDS
@@ -1029,8 +1232,18 @@ function toggleRecord() {
         }
       }, 1000);
 
-      startMeter();
-      setTimeout(() => spawnRec(btn, status), 200);
+      recordingStartedAt = Date.now();
+      startMeter().then(() => startOwnVoiceRecording());
+      if (srClass) {
+        setTimeout(() => spawnRec(btn, status), 200);
+      } else {
+        isRecording = true;
+        btn.className = 'btn-record recording';
+        btn.innerHTML = `
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          停止录音`;
+        status.textContent = '🎤 录音中…读完后点停止录音';
+      }
     }
   }, 1000);
 }
@@ -1095,7 +1308,8 @@ function spawnRec(btn, status) {
     recordingActive = false;
     isRecording = false;
     clearRecordTimers();
-    stopMeter();
+    stopOwnVoiceRecording();
+    setTimeout(stopMeter, 300);
     resetRecordBtn();
     const msgs = {
       'not-allowed':   '请在浏览器设置中允许麦克风权限后重试',
@@ -1128,6 +1342,7 @@ function spawnRec(btn, status) {
       resetRecordBtn();
       const text = accumulatedText.trim();
       if (text) showResult(text);
+      else if (hadOwnRecording) showRecordingOnlyResult();
       else status.textContent = '未识别到内容，请再试一次';
     }
   };
@@ -1141,47 +1356,114 @@ function spawnRec(btn, status) {
 }
 
 function stopRecording() {
+  const wasRecording = recordingActive || isRecording;
   recordingActive = false;          // onend will see this and finalize
   clearRecordTimers();
-  stopMeter();
+  stopOwnVoiceRecording();
+  // Give MediaRecorder a beat to flush before the meter stream stops.
+  setTimeout(stopMeter, 300);
   if (recognition) {
     try { recognition.stop(); } catch (_) {}
     // Do NOT null callbacks here — onend must fire to show the result
+  } else if (wasRecording && shadowTarget) {
+    showRecordingOnlyResult();
   }
   isRecording = false;
   resetRecordBtn();
 }
 
-/* ── Scoring ── */
-function normalise(text) {
-  return text.toLowerCase().replace(/[^\w\s]/g, '').replace(/\s+/g, ' ').trim();
+/* ── Scoring ──
+   Browser speech recognition + word-level alignment. This measures
+   "did the recogniser hear the right words", not pronunciation quality,
+   so the UI calls it 语音识别评分 rather than AI pronunciation scoring. */
+
+const CONTRACTIONS = {
+  "can't": 'can not', "won't": 'will not', "shan't": 'shall not',
+  "ain't": 'is not', "let's": 'let us', "gonna": 'going to',
+  "wanna": 'want to', "gotta": 'got to', "kinda": 'kind of',
+};
+
+const NUMBER_WORDS = ['zero','one','two','three','four','five','six','seven',
+  'eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen',
+  'sixteen','seventeen','eighteen','nineteen'];
+const TENS_WORDS = ['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+
+function numberToWords(n) {
+  if (n < 20) return NUMBER_WORDS[n];
+  if (n < 100) return TENS_WORDS[Math.floor(n / 10)] + (n % 10 ? ' ' + NUMBER_WORDS[n % 10] : '');
+  if (n < 1000) return NUMBER_WORDS[Math.floor(n / 100)] + ' hundred' +
+    (n % 100 ? ' ' + numberToWords(n % 100) : '');
+  return String(n);
 }
 
-function lcsMatch(target, user) {
-  const m = target.length, n = user.length;
-  const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
-
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++)
-      dp[i][j] = target[i-1] === user[j-1] ? dp[i-1][j-1] + 1 : Math.max(dp[i-1][j], dp[i][j-1]);
-
-  const matched = new Array(m).fill(false);
-  let i = m, j = n;
-  while (i > 0 && j > 0) {
-    if (target[i-1] === user[j-1]) { matched[i-1] = true; i--; j--; }
-    else if (dp[i-1][j] >= dp[i][j-1]) i--;
-    else j--;
+function expandToken(token) {
+  if (CONTRACTIONS[token]) return CONTRACTIONS[token].split(' ');
+  if (/^\d+$/.test(token)) return numberToWords(parseInt(token, 10)).split(' ');
+  const suffixes = [["n't", 'not'], ["'re", 'are'], ["'ve", 'have'],
+                    ["'ll", 'will'], ["'d", 'would'], ["'m", 'am'], ["'s", 'is']];
+  for (const [suffix, word] of suffixes) {
+    if (token.endsWith(suffix) && token.length > suffix.length) {
+      return [token.slice(0, -suffix.length), word];
+    }
   }
-  return matched;
+  return [token.replace(/'/g, '')];
+}
+
+function normaliseWords(text) {
+  return (text || '')
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[^a-z0-9'\s-]/g, ' ')
+    .split(/[\s-]+/)
+    .filter(Boolean)
+    .flatMap(expandToken)
+    .filter(Boolean);
+}
+
+/* Edit-distance alignment: each op is correct / missing (target word not
+   said) / sub (said a different word) / extra (said an extra word). */
+function alignWords(target, user) {
+  const m = target.length, n = user.length;
+  const dp = Array.from({ length: m + 1 }, (_, i) =>
+    Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      // Substitution costs a bit more than 1 so the alignment prefers
+      // "missing + correct" over a cascade of substitutions when tied.
+      dp[i][j] = target[i - 1] === user[j - 1]
+        ? dp[i - 1][j - 1]
+        : Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + 1.4);
+    }
+  }
+  const ops = [];
+  let i = m, j = n;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && target[i - 1] === user[j - 1]) {
+      ops.push({ type: 'correct', target: target[i - 1] }); i--; j--;
+    } else if (i > 0 && j > 0 && Math.abs(dp[i][j] - (dp[i - 1][j - 1] + 1.4)) < 1e-9) {
+      ops.push({ type: 'sub', target: target[i - 1], user: user[j - 1] }); i--; j--;
+    } else if (j > 0 && (i === 0 || Math.abs(dp[i][j] - (dp[i][j - 1] + 1)) < 1e-9)) {
+      ops.push({ type: 'extra', user: user[j - 1] }); j--;
+    } else {
+      ops.push({ type: 'missing', target: target[i - 1] }); i--;
+    }
+  }
+  return ops.reverse();
 }
 
 function showResult(userText) {
-  const targetWords = normalise(shadowTarget.english).split(' ');
-  const userWords   = normalise(userText).split(' ');
-  const matched     = lcsMatch(targetWords, userWords);
+  const targetWords = normaliseWords(shadowTarget.english);
+  const userWords   = normaliseWords(userText);
+  const ops = alignWords(targetWords, userWords);
 
-  const correct = matched.filter(Boolean).length;
-  const score   = Math.round((correct / targetWords.length) * 100);
+  const count = type => ops.filter(o => o.type === type).length;
+  const correct = count('correct');
+  // F1 of precision/recall: extra words hurt too, not just missing ones.
+  const precision = userWords.length ? correct / userWords.length : 0;
+  const recall    = targetWords.length ? correct / targetWords.length : 0;
+  const score = (precision + recall)
+    ? Math.round(100 * 2 * precision * recall / (precision + recall))
+    : 0;
 
   const scoreEl = document.getElementById('scoreText');
   if (score >= 80) {
@@ -1195,13 +1477,33 @@ function showResult(userText) {
     scoreEl.textContent = `${score} 分  💪 再练练！`;
   }
 
-  document.getElementById('wordComp').innerHTML = targetWords.map((w, i) =>
-    `<span class="${matched[i] ? 'w-correct' : 'w-missing'}">${esc(w)}</span>`
-  ).join(' ');
+  // Detail line: what went wrong + speaking-rate comparison.
+  const detail = [`读对 ${correct}/${targetWords.length}`];
+  if (count('missing')) detail.push(`漏读 ${count('missing')}`);
+  if (count('sub'))     detail.push(`读错 ${count('sub')}`);
+  if (count('extra'))   detail.push(`多读 ${count('extra')}`);
+  if (shadowTarget.duration > 0 && targetWords.length) {
+    const origWpm = Math.round(targetWords.length / (shadowTarget.duration / 60));
+    if (lastRecordingSeconds > 1 && userWords.length) {
+      const myWpm = Math.round(userWords.length / (lastRecordingSeconds / 60));
+      detail.push(`语速 你约 ${myWpm} / 原音 ${origWpm} 词/分钟`);
+    } else {
+      detail.push(`原音语速 ${origWpm} 词/分钟`);
+    }
+  }
+  document.getElementById('scoreDetail').textContent = detail.join(' · ');
+
+  document.getElementById('wordComp').innerHTML = ops.map(op => {
+    if (op.type === 'correct') return `<span class="w-correct">${esc(op.target)}</span>`;
+    if (op.type === 'missing') return `<span class="w-missing">${esc(op.target)}</span>`;
+    if (op.type === 'sub') return `<span class="w-wrong" title="你读：${esc(op.user)}">${esc(op.target)}</span>`;
+    return `<span class="w-extra" title="多读的词">+${esc(op.user)}</span>`;
+  }).join(' ');
 
   document.getElementById('userSaid').textContent = `你说的：${userText}`;
   document.getElementById('resultBox').classList.remove('hidden');
   document.getElementById('recordStatus').textContent = '';
+  showVoiceCompare();
 
   // Persist score
   const sentenceIdx = transcript.indexOf(shadowTarget);
@@ -1210,12 +1512,16 @@ function showResult(userText) {
   // Celebrate high scores
   if (score >= 80) fireConfetti();
 
-  // Auto-advance countdown
-  startAutoAdvance();
+  // Auto-advance only when the sentence is basically nailed; otherwise
+  // stay put so the learner repeats the weak sentence (the point of
+  // shadowing) instead of being carried to the next one.
+  if (score >= 80) startAutoAdvance();
+  else cancelAutoAdvance();
 }
 
 /* ── Speed control ── */
 function setSpeed(rate) {
+  currentRate = rate;
   if (player && player.setPlaybackRate) player.setPlaybackRate(rate);
   document.querySelectorAll('.speed-btn').forEach(b => {
     b.classList.toggle('active', parseFloat(b.dataset.rate) === rate);
@@ -1368,6 +1674,8 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('recordBtn').addEventListener('click', toggleRecord);
   document.getElementById('retryBtn').addEventListener('click', () => {
     cancelAutoAdvance();
+    cancelLoop();
+    resetMyVoice();
     document.getElementById('resultBox').classList.add('hidden');
     document.getElementById('recordStatus').textContent = '';
   });
@@ -1408,8 +1716,34 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.id === 'shadowModal') closeShadow();
   });
 
+  // Subtitle mode switcher （双语/遮中文/遮英文/盲跟）
+  document.getElementById('submodeSeg')?.addEventListener('click', e => {
+    const btn = e.target.closest('.submode-btn');
+    if (btn) setSubtitleMode(btn.dataset.submode);
+  });
+
+  // Clicking blurred subtitles peeks at them (without leaving blind mode)
+  ['modalEnglish', 'modalChinese'].forEach(id => {
+    document.getElementById(id)?.addEventListener('click', e => {
+      const el = e.currentTarget;
+      if (el.classList.contains('sub-hidden') && !el.classList.contains('peeked')) {
+        el.classList.add('peeked');
+        e.stopPropagation();
+      }
+    }, true);
+  });
+
+  // A/B voice comparison buttons
+  document.getElementById('playOriginalBtn')?.addEventListener('click', () => {
+    if (shadowTarget) playNTimes(1, shadowTarget.start, shadowTarget.duration);
+  });
+  document.getElementById('playMineBtn')?.addEventListener('click', playMine);
+  document.getElementById('playCompareBtn')?.addEventListener('click', playCompare);
+
   // TTS: click a word in the modal to hear its pronunciation
   document.getElementById('modalEnglish').addEventListener('click', e => {
+    if (e.currentTarget.classList.contains('sub-hidden') &&
+        !e.currentTarget.classList.contains('peeked')) return;
     const word = e.target.closest('.tts-word');
     if (word) speakWord(word.textContent, word);
   });

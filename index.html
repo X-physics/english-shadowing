@@ -30,7 +30,7 @@
           <span class="hero-badge">✅ 精选库优先</span>
           <span class="hero-badge">💾 成功解析自动缓存</span>
           <span class="hero-badge">🎬 中英双语字幕</span>
-          <span class="hero-badge">🎤 AI 实时评分</span>
+          <span class="hero-badge">🎤 语音识别评分</span>
           <span class="hero-badge">🔁 单句精听跟读</span>
           <span class="hero-badge">📱 支持 YouTube & Bilibili</span>
         </div>
@@ -184,7 +184,7 @@
               <p>从精选视频开始更稳定</p>
               <p style="font-weight:400;color:var(--label-3);font-size:14px;margin-top:2px">
                 也可以手动粘贴链接尝试解析</p>
-              <p class="hint">自动获取字幕 · 中英双语对照<br>逐句跟读 · AI 评分反馈</p>
+              <p class="hint">自动获取字幕 · 中英双语对照<br>逐句跟读 · 录音对比 · 语音识别评分</p>
             </div>
           </div>
         </div>
@@ -212,8 +212,18 @@
           </div>
         </div>
 
+        <div class="submode-row">
+          <span class="control-label">字幕</span>
+          <div class="submode-seg" id="submodeSeg">
+            <button class="submode-btn active" data-submode="both">双语</button>
+            <button class="submode-btn" data-submode="no-zh">遮中文</button>
+            <button class="submode-btn" data-submode="no-en">遮英文</button>
+            <button class="submode-btn" data-submode="blind">盲跟</button>
+          </div>
+        </div>
+
         <div id="modalEnglish" class="modal-english"></div>
-        <p class="tts-hint">💬 点击单词听发音</p>
+        <p class="tts-hint" id="ttsHint">💬 点击单词听发音</p>
         <div id="modalChinese" class="modal-chinese"></div>
 
         <div class="loop-row">
@@ -247,8 +257,17 @@
 
         <div id="resultBox" class="result-box hidden">
           <div id="scoreText" class="score-text"></div>
+          <div id="scoreDetail" class="score-detail"></div>
           <div id="wordComp" class="word-comp"></div>
           <div id="userSaid" class="user-said"></div>
+          <div id="voiceCompare" class="voice-compare hidden">
+            <div class="voice-compare-btns">
+              <button id="playOriginalBtn" class="btn-voice">▶ 原音</button>
+              <button id="playMineBtn" class="btn-voice">▶ 我的</button>
+              <button id="playCompareBtn" class="btn-voice primary">原音 → 我的</button>
+            </div>
+            <audio id="myVoiceAudio" controls preload="metadata"></audio>
+          </div>
           <div class="result-actions">
             <button id="retryBtn" class="btn-retry-sm">再试一次</button>
             <button id="nextBtn" class="btn-next">下一句 →</button>
