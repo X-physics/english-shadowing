@@ -80,5 +80,16 @@ class TestChunking(unittest.TestCase):
         self.assertEqual(starts, sorted(starts))
 
 
+class TestLibraryStats(unittest.TestCase):
+    def test_cached_featured_videos_have_stats(self):
+        items = app.build_library_items()
+        cached = [i for i in items if i["cached"]]
+        self.assertTrue(cached)
+        for item in cached:
+            self.assertGreater(item["sentences"], 0)
+            self.assertGreater(item["duration_sec"], 0)
+            self.assertGreater(item["wpm"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

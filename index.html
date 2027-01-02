@@ -47,6 +47,32 @@
       </div>
     </section>
 
+    <!-- 学习统计 / 复习 -->
+    <section class="home-section stats-section">
+      <div class="stats-card">
+        <div class="stat-block">
+          <div class="stat-num" id="statToday">0</div>
+          <div class="stat-label">今日已练（句）</div>
+        </div>
+        <div class="stat-block">
+          <div class="stat-num" id="statStreak">0</div>
+          <div class="stat-label">连续打卡（天）</div>
+        </div>
+        <div class="stat-block">
+          <div class="stat-num" id="statDue">0</div>
+          <div class="stat-label">待复习（句）</div>
+        </div>
+        <div class="stats-action">
+          <button id="startReviewBtn" class="hero-btn review-btn" disabled>开始复习</button>
+          <p class="review-hint" id="reviewHint">低分句子会自动进入复习队列</p>
+        </div>
+      </div>
+      <div id="weakWordsWrap" class="weak-words-wrap hidden">
+        <span class="weak-words-title">常读错的词</span>
+        <div id="weakWords" class="weak-words"></div>
+      </div>
+    </section>
+
     <!-- 精选视频库 -->
     <section class="home-section">
       <div class="section-header">
@@ -166,6 +192,7 @@
             <span id="practiceCount" class="practice-count">已练 0 / 0 句</span>
             <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
           </div>
+          <button id="resumeBtn" class="resume-btn hidden"></button>
         </div>
 
         <!-- 快速筛选 -->

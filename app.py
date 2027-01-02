@@ -85,12 +85,27 @@ def build_library_items():
     for item in load_featured_videos():
         video_id = extract_youtube_id(item.get('url', '')) or extract_bilibili_id(item.get('url', ''))
         platform = 'bilibili' if extract_bilibili_id(item.get('url', '')) else 'youtube'
-        cached = bool(video_id and load_cached_transcript(platform, video_id))
+        cached_payload = load_cached_transcript(platform, video_id) if video_id else None
+        stats = {}
+        if cached_payload:
+            # Stats describe what the learner actually sees: chunked sentences.
+            entries = chunk_transcript_payload(cached_payload).get('transcript') or []
+            if entries:
+                duration_sec = max(
+                    float(e.get('start') or 0) + float(e.get('duration') or 0)
+                    for e in entries)
+                words = sum(len((e.get('english') or '').split()) for e in entries)
+                stats = {
+                    'sentences': len(entries),
+                    'duration_sec': round(duration_sec),
+                    'wpm': round(words / (duration_sec / 60)) if duration_sec else 0,
+                }
         items.append({
             **item,
             'platform': platform,
             'video_id': video_id,
-            'cached': cached,
+            'cached': bool(cached_payload),
+            **stats,
         })
     return items
 

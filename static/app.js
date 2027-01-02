@@ -77,6 +77,260 @@ function toggleFav() {
   if (document.getElementById('panelFavs')?.classList.contains('open')) renderFavList();
 }
 
+
+/* ══════════════════════════════════════════
+   P2: 断点续练 · 复习队列 · 打卡统计 · 弱词本
+   All state is local (localStorage); no account needed.
+   ══════════════════════════════════════════ */
+function loadJSON(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; }
+  catch { return fallback; }
+}
+function saveJSON(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+}
+
+/* ── 断点续练: remember where each video was left ── */
+function progressKey(videoId) { return `progress_${videoId}`; }
+
+function saveProgress(idx) {
+  if (!currentVideoId || idx == null || idx < 0) return;
+  saveJSON(progressKey(currentVideoId), {
+    lastIndex: idx,
+    total: transcript.length,
+    url: currentVideoMeta?.url || '',
+    title: currentVideoMeta?.title || '',
+    updatedAt: Date.now(),
+  });
+}
+
+function loadProgress(videoId) {
+  if (!videoId) return null;
+  const prog = loadJSON(progressKey(videoId), null);
+  return (prog && Number.isInteger(prog.lastIndex)) ? prog : null;
+}
+
+function setupResumeButton() {
+  const btn = document.getElementById('resumeBtn');
+  if (!btn) return;
+  const prog = loadProgress(currentVideoId);
+  if (prog && prog.lastIndex > 0 && prog.lastIndex < transcript.length) {
+    btn.textContent = `↩ 继续上次：第 ${prog.lastIndex + 1} / ${transcript.length} 句`;
+    btn.dataset.idx = prog.lastIndex;
+    btn.classList.remove('hidden');
+  } else {
+    btn.classList.add('hidden');
+  }
+}
+
+/* ── 复习队列: spaced repetition over scored sentences ── */
+const REVIEW_KEY = 'reviewQueue_v1';
+
+function loadReviewQueue() { return loadJSON(REVIEW_KEY, {}); }
+function saveReviewQueue(queue) { saveJSON(REVIEW_KEY, queue); }
+
+/* Pure scheduling rule (unit-tested): returns {intervalDays, dueAt, graduated}.
+   Weak sentences come back within the day; strong ones stretch out and
+   eventually graduate out of the queue. */
+function nextReviewSchedule(prev, score, now = Date.now()) {
+  const HOUR = 3600 * 1000, DAY = 24 * HOUR;
+  if (score >= 90 && prev && prev.intervalDays >= 3) {
+    return { intervalDays: prev.intervalDays, dueAt: now, graduated: true };
+  }
+  let intervalDays, dueAt;
+  if (score < 55)       { intervalDays = 0;   dueAt = now + 10 * 60 * 1000; }
+  else if (score < 70)  { intervalDays = 0.25; dueAt = now + 6 * HOUR; }
+  else if (score < 85)  { intervalDays = 1;   dueAt = now + DAY; }
+  else if (score < 90)  { intervalDays = Math.max(2, (prev?.intervalDays || 1) * 2);
+                          dueAt = now + intervalDays * DAY; }
+  else                  { intervalDays = Math.min(30, Math.max(3, (prev?.intervalDays || 1) * 2.5));
+                          dueAt = now + intervalDays * DAY; }
+  return { intervalDays, dueAt, graduated: false };
+}
+
+function recordReviewAttempt(score) {
+  const idx = transcript.indexOf(shadowTarget);
+  if (idx < 0 || !currentVideoId) return;
+  const queue = loadReviewQueue();
+  const key = `${currentVideoId}:${idx}`;
+  const prev = queue[key];
+  // Only sentences that still need work enter the queue.
+  if (!prev && score >= 85) return;
+  const schedule = nextReviewSchedule(prev, score);
+  if (schedule.graduated) {
+    delete queue[key];
+    saveReviewQueue(queue);
+    return;
+  }
+  queue[key] = {
+    key,
+    videoId: currentVideoId,
+    idx,
+    english: shadowTarget.english,
+    chinese: shadowTarget.chinese || '',
+    url: currentVideoMeta?.url || '',
+    title: currentVideoMeta?.title || '',
+    platform,
+    attempts: (prev?.attempts || 0) + 1,
+    lapses: (prev?.lapses || 0) + (score < 55 ? 1 : 0),
+    bestScore: Math.max(prev?.bestScore || 0, score),
+    lastScore: score,
+    intervalDays: schedule.intervalDays,
+    dueAt: schedule.dueAt,
+    updatedAt: Date.now(),
+  };
+  saveReviewQueue(queue);
+}
+
+function dueReviewItems(now = Date.now()) {
+  return Object.values(loadReviewQueue())
+    .filter(item => item.dueAt <= now && item.url)
+    .sort((a, b) => a.dueAt - b.dueAt || a.lastScore - b.lastScore);
+}
+
+function nextReviewDueAt() {
+  const items = Object.values(loadReviewQueue()).filter(i => i.url);
+  return items.length ? Math.min(...items.map(i => i.dueAt)) : null;
+}
+
+function loadReviewItem(item) {
+  if (item.videoId === currentVideoId && transcript.length) {
+    showPlayer(false);   // review may start from the home page
+    openShadow(Math.min(item.idx, transcript.length - 1));
+    return;
+  }
+  pendingOpenIndex = item.idx;
+  document.getElementById('videoUrl').value = item.url;
+  showPlayer(false);
+  loadVideo();
+}
+
+function startReview() {
+  const items = dueReviewItems().slice(0, 20);
+  if (!items.length) {
+    const next = nextReviewDueAt();
+    showToast(next
+      ? `暂时没有到期句子，下一批 ${new Date(next).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} 到期`
+      : '复习队列是空的，先去练几句吧');
+    return;
+  }
+  reviewSession = { items, pos: 0 };
+  showToast(`开始复习 ${items.length} 句`);
+  loadReviewItem(items[0]);
+}
+
+function advanceReview() {
+  if (!reviewSession) return;
+  reviewSession.pos++;
+  if (reviewSession.pos >= reviewSession.items.length) {
+    const total = reviewSession.items.length;
+    reviewSession = null;
+    closeShadow();
+    showToast(`🎉 本轮复习完成（${total} 句）`);
+    showHome();
+    return;
+  }
+  loadReviewItem(reviewSession.items[reviewSession.pos]);
+}
+
+/* ── 打卡统计 ── */
+const PRACTICE_LOG_KEY = 'practiceLog_v1';
+
+function dayKey(date = new Date()) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function recordPracticeLog() {
+  const log = loadJSON(PRACTICE_LOG_KEY, {});
+  const today = dayKey();
+  log[today] = (log[today] || 0) + 1;
+  saveJSON(PRACTICE_LOG_KEY, log);
+}
+
+function practiceStats() {
+  const log = loadJSON(PRACTICE_LOG_KEY, {});
+  const todayCount = log[dayKey()] || 0;
+  // Streak counts back from today, or from yesterday if today is still 0
+  // (so the streak doesn't look broken before today's first practice).
+  let streak = 0;
+  const cursor = new Date();
+  if (!todayCount) cursor.setDate(cursor.getDate() - 1);
+  while (log[dayKey(cursor)] > 0) {
+    streak++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return { todayCount, streak };
+}
+
+/* ── 弱词本 ── */
+const WEAK_WORDS_KEY = 'weakWords_v1';
+const STOPWORDS = new Set(('the a an and or but if of at by for with to in on is are was were ' +
+  'be been it its this that these those i you he she we they my your his her our their ' +
+  'me him us them as so than then there here what when where who how not no do does did ' +
+  'have has had will would can could should').split(' '));
+
+function recordWeakWords(ops) {
+  const weak = loadJSON(WEAK_WORDS_KEY, {});
+  let changed = false;
+  for (const op of ops) {
+    if ((op.type === 'missing' || op.type === 'sub') &&
+        op.target.length > 2 && !STOPWORDS.has(op.target)) {
+      const entry = weak[op.target] || { count: 0, lastAt: 0 };
+      entry.count++;
+      entry.lastAt = Date.now();
+      weak[op.target] = entry;
+      changed = true;
+    }
+  }
+  if (changed) saveJSON(WEAK_WORDS_KEY, weak);
+}
+
+function topWeakWords(limit = 12) {
+  return Object.entries(loadJSON(WEAK_WORDS_KEY, {}))
+    .sort((a, b) => b[1].count - a[1].count || b[1].lastAt - a[1].lastAt)
+    .slice(0, limit);
+}
+
+/* ── Home stats rendering ── */
+function renderStats() {
+  const todayEl = document.getElementById('statToday');
+  if (!todayEl) return;
+  const { todayCount, streak } = practiceStats();
+  const due = dueReviewItems().length;
+  const total = Object.keys(loadReviewQueue()).length;
+  todayEl.textContent = todayCount;
+  document.getElementById('statStreak').textContent = streak;
+  document.getElementById('statDue').textContent = due;
+  const btn = document.getElementById('startReviewBtn');
+  const hint = document.getElementById('reviewHint');
+  if (btn) btn.disabled = due === 0;
+  if (hint) {
+    hint.textContent = due
+      ? `队列中共 ${total} 句，先复习到期的 ${due} 句`
+      : total
+        ? `队列中共 ${total} 句，暂时没有到期的`
+        : '低分句子会自动进入复习队列';
+  }
+  const wrap = document.getElementById('weakWordsWrap');
+  const list = document.getElementById('weakWords');
+  const weak = topWeakWords();
+  if (wrap && list) {
+    wrap.classList.toggle('hidden', weak.length === 0);
+    list.innerHTML = weak.map(([word, entry]) =>
+      `<button class="weak-chip" data-word="${esc(word)}">${esc(word)}<span>×${entry.count}</span></button>`
+    ).join('');
+  }
+}
+
+/* Called after every scored attempt. */
+function recordScoredAttempt(score, ops) {
+  recordPracticeLog();
+  recordReviewAttempt(score);
+  recordWeakWords(ops);
+  renderStats();
+}
+
 /* ══════════════════════════════════════════
    PAGE NAVIGATION (Home ↔ Player)
    ══════════════════════════════════════════ */
@@ -102,6 +356,7 @@ function showHome() {
   document.getElementById('playerPage').classList.add('hidden');
   document.getElementById('app').className = 'app home-mode';
   document.body.style.overflow = '';
+  renderStats();
   renderHomeGrid();
   renderRecentSection();
   renderFavHomeSection();
@@ -209,6 +464,14 @@ function makeFeatCard(v) {
   const cachePill = v.cached
     ? '<span class="feat-cache ready">已缓存</span>'
     : '<span class="feat-cache pending">待缓存</span>';
+  const statsLine = v.sentences
+    ? `<div class="feat-stats">${Math.max(1, Math.round((v.duration_sec || 0) / 60))} 分钟 · ${v.sentences} 句${v.wpm ? ` · 约 ${v.wpm} 词/分钟` : ''}</div>`
+    : '';
+  const prog = loadProgress(v.video_id);
+  const practicedCount = v.video_id ? Object.keys(loadScores(v.video_id)).length : 0;
+  const progressLine = prog && prog.lastIndex > 0
+    ? `<div class="feat-progress">已练 ${practicedCount} 句 · 上次到第 ${prog.lastIndex + 1} 句</div>`
+    : '';
   return `
     <div class="feat-card" data-url="${esc(v.url)}">
       <div class="feat-thumb-wrap">
@@ -222,6 +485,8 @@ function makeFeatCard(v) {
       </div>
       <div class="feat-info">
         <div class="feat-title">${esc(v.title)}</div>
+        ${statsLine}
+        ${progressLine}
         <div class="feat-meta">
           <span class="feat-author">${esc(v.author || '')}</span>
           <div class="feat-meta-right">
@@ -368,6 +633,8 @@ let loopTimer = null;          // pending "play next loop" timeout
 let loopToken = 0;             // increments to cancel stale loop chains
 let subtitleMode = localStorage.getItem('subtitleMode') || 'both'; // both|no-zh|no-en|blind
 let compareTimer = null;       // pending A/B compare playback
+let reviewSession = null;      // { items: [...], pos: n } during 复习
+let pendingOpenIndex = null;   // sentence to open once a video finishes loading
 
 // Own-voice recording (MediaRecorder) for A/B comparison with the original
 let mediaRecorder = null;
@@ -407,7 +674,12 @@ function initYouTubePlayer(videoId) {
     videoId,
     playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
     events: {
-      onReady() { startSync(); },
+      onReady() {
+        startSync();
+        if (shadowTarget && document.getElementById('shadowModal').classList.contains('open')) {
+          playNTimes(loopCount, shadowTarget.start, shadowTarget.duration);
+        }
+      },
       onStateChange(e) {
         if (e.data === YT.PlayerState.PLAYING) startSync();
         else { stopSync(); syncNow(); }
@@ -493,7 +765,12 @@ async function loadVideo() {
     const res  = await fetch(`/api/transcript?url=${encodeURIComponent(url)}`);
     const data = await res.json();
 
-    if (data.error) { showError(data.error, list); return; }
+    if (data.error) {
+      pendingOpenIndex = null;
+      reviewSession = null;
+      showError(data.error, list);
+      return;
+    }
 
     transcript    = data.transcript;
     platform      = data.platform || 'youtube';
@@ -543,6 +820,12 @@ async function loadVideo() {
       initYouTubePlayer(data.video_id);
     }
     renderCards(list);
+    setupResumeButton();
+    if (pendingOpenIndex != null) {
+      const idx = Math.min(pendingOpenIndex, transcript.length - 1);
+      pendingOpenIndex = null;
+      if (idx >= 0) openShadow(idx);
+    }
 
   } catch {
     showError('网络错误，请检查连接后重试', list);
@@ -622,6 +905,7 @@ function cancelAutoAdvance() {
 }
 
 function goNextSentence() {
+  if (reviewSession) { advanceReview(); return; }
   const sentenceIdx = transcript.indexOf(shadowTarget);
   const nextIdx = sentenceIdx + 1;
   if (nextIdx < transcript.length) openShadow(nextIdx);
@@ -865,6 +1149,7 @@ function renderCards(listEl) {
 function jumpToSentence(idx) {
   if (idx < 0 || idx >= transcript.length) return;
   currentIndex = idx;
+  saveProgress(idx);
   highlightCard(idx);
   const s = transcript[idx];
   seekAndPlay(s.start, s.duration);
@@ -978,6 +1263,13 @@ function openShadow(idx) {
   }
 
   updateSentencePos(idx);
+  saveProgress(idx);
+  const nextBtn = document.getElementById('nextBtn');
+  if (nextBtn) {
+    nextBtn.textContent = reviewSession
+      ? `下一条复习（${reviewSession.pos + 1}/${reviewSession.items.length}）→`
+      : '下一句 →';
+  }
   cancelAutoAdvance();
   resetMyVoice();
   applySubtitleMode();
@@ -988,6 +1280,7 @@ function openShadow(idx) {
 function closeShadow() {
   cancelAutoAdvance();
   cancelLoop();
+  reviewSession = null;   // closing the modal ends any review session
   const overlay = document.getElementById('shadowModal');
   overlay.classList.remove('open', 'desktop-modal');
   overlay.style.cssText = '';
@@ -1153,6 +1446,8 @@ function showRecordingOnlyResult() {
   document.getElementById('resultBox').classList.remove('hidden');
   document.getElementById('recordStatus').textContent = '';
   showVoiceCompare();
+  recordPracticeLog();
+  renderStats();
 }
 
 function playMine() {
@@ -1505,9 +1800,10 @@ function showResult(userText) {
   document.getElementById('recordStatus').textContent = '';
   showVoiceCompare();
 
-  // Persist score
+  // Persist score + feed review queue / streak / weak words
   const sentenceIdx = transcript.indexOf(shadowTarget);
   if (sentenceIdx >= 0) saveScore(sentenceIdx, score);
+  recordScoredAttempt(score, ops);
 
   // Celebrate high scores
   if (score >= 80) fireConfetti();
@@ -1582,7 +1878,23 @@ document.addEventListener('DOMContentLoaded', () => {
   // ── Home page: clear recent ──
   document.getElementById('clearRecentBtn')?.addEventListener('click', clearRecent);
 
-  // ── Player: back button ──
+  // Home: start review + weak-word pronunciation
+  document.getElementById('startReviewBtn')?.addEventListener('click', startReview);
+  document.getElementById('weakWords')?.addEventListener('click', e => {
+    const chip = e.target.closest('.weak-chip');
+    if (chip) speakWord(chip.dataset.word, chip);
+  });
+
+  // Player: resume from last position
+  document.getElementById('resumeBtn')?.addEventListener('click', e => {
+    const idx = +e.currentTarget.dataset.idx;
+    if (Number.isInteger(idx)) {
+      jumpToSentence(idx);
+      openShadow(idx);
+    }
+  });
+
+  // Player: back button
   document.getElementById('backBtn').addEventListener('click', () => {
     if (history.state?.page === 'player') history.back();
     else showHome();
