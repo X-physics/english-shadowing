@@ -199,10 +199,15 @@
             在 App 内置浏览器里打开时最容易出现，点它里面的「登录」会跳去 YouTube 首页、回不来，请不要点。</p>
             <p>正确做法：复制本站链接，到 <strong>Safari 或 Chrome</strong> 里打开；
             如果还出现，先在那个浏览器里登录一次 YouTube，再回来刷新本站。</p>
+            <p>如果<strong>已经登录还是弹</strong>，通常是当前网络的 IP 被 YouTube 标记了
+            （共享代理/VPN 节点最常见）：换一个节点或换个网络再试。
+            实在不行就开启下面的「朗读原音模式」，用系统朗读代替视频原音先练起来；
+            Bilibili 链接不受这个问题影响。</p>
             <div class="yt-fallback-btns">
               <button id="copySiteBtn" class="btn-voice primary">复制本站链接</button>
               <button id="openYtBtn" class="btn-voice">在 YouTube 打开视频</button>
               <button id="reloadPlayerBtn" class="btn-voice">重新加载播放器</button>
+              <button id="ttsModeBtn" class="btn-voice">开启朗读原音模式</button>
             </div>
           </div>
         </div>

@@ -682,9 +682,9 @@ function initYouTubePlayer(videoId) {
 
   player = new YT.Player('player', {
     videoId,
-    // youtube-nocookie host + explicit origin: fewer sign-in / bot-check
-    // prompts in embedded players, especially in in-app browsers.
-    host: 'https://www.youtube-nocookie.com',
+    // Default youtube.com host (NOT youtube-nocookie): the nocookie host
+    // withholds cookies, so a signed-in browser still looks anonymous to
+    // the embed and gets the bot check more often.
     playerVars: {
       playsinline: 1, rel: 0, modestbranding: 1,
       enablejsapi: 1, origin: window.location.origin,
@@ -693,7 +693,7 @@ function initYouTubePlayer(videoId) {
       onReady() {
         startSync();
         if (shadowTarget && document.getElementById('shadowModal').classList.contains('open')) {
-          playNTimes(loopCount, shadowTarget.start, shadowTarget.duration);
+          playNTimes(loopCount, shadowTarget.start, shadowTarget.duration, null, shadowTarget.en);
         }
       },
       onStateChange(e) {
@@ -871,20 +871,60 @@ function showSkeletons(listEl) {
 /* ── Search filter (delegates to unified applyFilters) ── */
 function filterCards() { applyFilters(); }
 
+/* ── TTS fallback ("朗读原音模式") ──
+   When YouTube's bot check blocks the embedded player (flagged IP /
+   shared proxy node), sentence audio can come from system TTS instead,
+   so the practice loop still works end to end. */
+let ttsMode = false;
+try { ttsMode = localStorage.getItem('ttsFallback') === '1'; } catch (_) {}
+
+function syncTtsModeBtn() {
+  const btn = document.getElementById('ttsModeBtn');
+  if (btn) btn.textContent = ttsMode ? '关闭朗读原音模式' : '开启朗读原音模式';
+}
+
+function speakSentence(text, onDone) {
+  if (!window.speechSynthesis || !text) { if (onDone) onDone(); return; }
+  window.speechSynthesis.cancel();
+  const utt = new SpeechSynthesisUtterance(text);
+  utt.lang = 'en-US';
+  utt.rate = Math.min(1.5, Math.max(0.5, 0.95 * currentRate));
+  const voice = (window.speechSynthesis.getVoices?.() || [])
+    .find(v => /^en[-_]/i.test(v.lang));
+  if (voice) utt.voice = voice;
+  let finished = false;
+  const done = () => { if (!finished) { finished = true; if (onDone) onDone(); } };
+  utt.onend = done;
+  utt.onerror = done;
+  window.speechSynthesis.speak(utt);
+}
+
 /* ── Play sentence N times ── */
 function cancelLoop() {
   loopToken++;
   if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
   if (compareTimer) { clearTimeout(compareTimer); compareTimer = null; }
+  if (ttsMode && window.speechSynthesis) window.speechSynthesis.cancel();
 }
 
-function playNTimes(n, start, duration, onDone) {
+function playNTimes(n, start, duration, onDone, text) {
   cancelLoop();
   const token = loopToken;
+  if (ttsMode && platform !== 'bilibili' && text) {
+    const speakStep = (remaining) => {
+      if (token !== loopToken) return;
+      if (remaining <= 0) { if (onDone) onDone(); return; }
+      speakSentence(text, () => {
+        loopTimer = setTimeout(() => speakStep(remaining - 1), 350);
+      });
+    };
+    speakStep(n);
+    return;
+  }
   const step = (remaining) => {
     if (token !== loopToken) return;               // superseded / cancelled
     if (remaining <= 0) { if (onDone) onDone(); return; }
-    seekAndPlay(start, duration);
+    seekAndPlay(start, duration, text);
     // Wall-clock time for one pass depends on the playback rate.
     const passMs = (duration / currentRate + 0.6) * 1000;
     loopTimer = setTimeout(() => step(remaining - 1), passMs);
@@ -1156,7 +1196,7 @@ function renderCards(listEl) {
     const listenBtn = e.target.closest('.btn-card-listen');
     const shadowBtn = e.target.closest('.btn-card-shadow');
     const starBtn   = e.target.closest('.star-btn');
-    if (listenBtn) { const s = transcript[+listenBtn.dataset.idx]; seekAndPlay(s.start, s.duration); }
+    if (listenBtn) { const s = transcript[+listenBtn.dataset.idx]; seekAndPlay(s.start, s.duration, s.en); }
     if (shadowBtn) openShadow(+shadowBtn.dataset.idx);
     if (starBtn)   toggleStar(+starBtn.dataset.idx, starBtn);
   });
@@ -1169,7 +1209,7 @@ function jumpToSentence(idx) {
   saveProgress(idx);
   highlightCard(idx);
   const s = transcript[idx];
-  seekAndPlay(s.start, s.duration);
+  seekAndPlay(s.start, s.duration, s.en);
 }
 
 /* Cancel any pending single-sentence timer */
@@ -1187,8 +1227,13 @@ function clearSegmentTimer() {
  * Seek to `start` and play.
  * If `duration` is provided, pause automatically after that many seconds.
  */
-function seekAndPlay(start, duration) {
+function seekAndPlay(start, duration, text) {
   clearSegmentTimer();
+
+  if (ttsMode && platform !== 'bilibili' && text) {
+    speakSentence(text);
+    return;
+  }
 
   if (platform === 'bilibili') {
     // Reload iframe with new timestamp + autoplay
@@ -1291,7 +1336,7 @@ function openShadow(idx) {
   resetMyVoice();
   applySubtitleMode();
   overlay.classList.add('open');
-  playNTimes(loopCount, shadowTarget.start, shadowTarget.duration);
+  playNTimes(loopCount, shadowTarget.start, shadowTarget.duration, null, shadowTarget.en);
 }
 
 function closeShadow() {
@@ -1338,7 +1383,7 @@ function setSubtitleMode(mode) {
 }
 
 function listenAgain() {
-  if (shadowTarget) playNTimes(loopCount, shadowTarget.start, shadowTarget.duration);
+  if (shadowTarget) playNTimes(loopCount, shadowTarget.start, shadowTarget.duration, null, shadowTarget.en);
 }
 
 /* ── Recording & Speech Recognition ── */
@@ -1475,7 +1520,7 @@ function playMine() {
 function playCompare() {
   if (!shadowTarget) return;
   cancelLoop();
-  playNTimes(1, shadowTarget.start, shadowTarget.duration);
+  playNTimes(1, shadowTarget.start, shadowTarget.duration, null, shadowTarget.en);
   const waitMs = (shadowTarget.duration / currentRate + 0.5) * 1000;
   compareTimer = setTimeout(playMine, waitMs);
 }
@@ -1923,6 +1968,16 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('reloadPlayerBtn')?.addEventListener('click', () => {
     if (currentYoutubeId) initYouTubePlayer(currentYoutubeId);
   });
+  syncTtsModeBtn();
+  document.getElementById('ttsModeBtn')?.addEventListener('click', () => {
+    ttsMode = !ttsMode;
+    try { localStorage.setItem('ttsFallback', ttsMode ? '1' : '0'); } catch (_) {}
+    syncTtsModeBtn();
+    if (!ttsMode && window.speechSynthesis) window.speechSynthesis.cancel();
+    showToast(ttsMode
+      ? '朗读原音模式已开启：听原音将用系统朗读代替视频声音'
+      : '朗读原音模式已关闭，恢复视频原音');
+  });
 
   // Player: resume from last position
   document.getElementById('resumeBtn')?.addEventListener('click', e => {
@@ -2086,7 +2141,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // A/B voice comparison buttons
   document.getElementById('playOriginalBtn')?.addEventListener('click', () => {
-    if (shadowTarget) playNTimes(1, shadowTarget.start, shadowTarget.duration);
+    if (shadowTarget) playNTimes(1, shadowTarget.start, shadowTarget.duration, null, shadowTarget.en);
   });
   document.getElementById('playMineBtn')?.addEventListener('click', playMine);
   document.getElementById('playCompareBtn')?.addEventListener('click', playCompare);
